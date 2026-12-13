@@ -1,8 +1,12 @@
 //! Keep tmux in charge of sessions and panes. Never send input to a target.
 mod cache;
+mod fleet;
 mod home;
+mod inbox;
+mod journal;
 mod lifecycle;
 mod tasks;
+mod wait;
 use crate::{
     detect,
     sidebar::{self, Row},
@@ -36,6 +40,13 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan review [--staged|--pr N|--prs] Read local or GitHub changes
   kovan browse [URL]                   Optional Linux WebKit window
   kovan remote [--print] HOST [NAME]   Start or resume KOVAN over SSH
+  kovan inbox [--all] [--json]         Attention items and pending handoffs
+  kovan wait %ID --until STATE[,STATE] [--timeout-ms N] [--json]
+  kovan handoff %FROM %TO --note TEXT [--stage STAGE] [--json]
+  kovan accept ID | cancel ID          Accept or cancel a pending handoff
+  kovan fleet HOST=FILE... [--html]    Combine saved inbox snapshots offline
+  kovan history [ID] [--json]          Local handoff history, even after shutdown
+  kovan restore ID %TO                 Copy recorded task into an empty pane
   kovan --version
 Inside tmux, select the sidebar and use / search, a attention, Enter focus, ? help, q quit.
 Set pane options @kovan-agent and @kovan-name for wrappers and custom labels.";
@@ -71,6 +82,14 @@ struct Mux {
 
 impl Mux {
     fn query(&self, args: &[&str]) -> io::Result<String> {
+        self.query_with_timeout(args, Duration::from_secs(3))
+    }
+    fn query_with_timeout(&self, args: &[&str], timeout: Duration) -> io::Result<String> {
+        let start = std::time::Instant::now();
+        if timeout.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+
         if !crate::core_path().is_file() {
             return Err(io::Error::other("missing KOVAN tmux core; run make core"));
         }
@@ -91,7 +110,12 @@ impl Mux {
             pipe.read_to_end(&mut bytes)?;
             Ok::<_, io::Error>(bytes)
         });
-        let Some(status) = child.wait_timeout(Duration::from_secs(3))? else {
+        let Some(status) = child.wait_timeout(
+            timeout
+                .min(Duration::from_secs(3))
+                .saturating_sub(start.elapsed()),
+        )?
+        else {
             // Only reap the short-lived client we launched.
             let _ = child.kill();
             let _ = child.wait();
@@ -347,11 +371,14 @@ pub(crate) fn session_name(name: &str) -> io::Result<()> {
 
 impl Mux {
     fn session_rows(&self) -> io::Result<String> {
+        self.session_rows_with_timeout(Duration::from_secs(3))
+    }
+    fn session_rows_with_timeout(&self, timeout: Duration) -> io::Result<String> {
         let mut args = vec!["list-panes", "-s", "-F", PANE_FORMAT];
         if let Some(id) = self.anchor.as_deref() {
             args.extend(["-t", id]);
         }
-        self.query(&args)
+        self.query_with_timeout(&args, timeout)
     }
 
     fn list(&self) -> io::Result<Vec<Pane>> {
@@ -359,61 +386,65 @@ impl Mux {
         let mut rows = Vec::new();
         let sampled_at = lifecycle::now();
         for entry in parse_inventory(&raw)? {
-            let event = lifecycle::fresh(entry.report, sampled_at);
-            let agent = event
-                .map(|(kind, _)| kind)
-                .or_else(|| detect::canonical_agent(entry.command))
-                .or_else(|| detect::launcher::identify(entry.pid, entry.command));
-            let name = if !entry.label.is_empty() {
-                entry.label.to_owned()
-            } else if let Some(agent) = agent {
-                format!("{agent} {}", entry.id)
-            } else {
-                format!(
-                    "{} {}",
-                    if entry.command.is_empty() {
-                        "shell"
-                    } else {
-                        entry.command
-                    },
-                    entry.id
-                )
-            };
-            let (state, detail) = if entry.dead {
-                ("down".into(), "pane process exited".into())
-            } else if let Some((_, state)) = event {
-                (
-                    state.to_owned(),
-                    if entry.sample {
-                        "local_demo"
-                    } else {
-                        "pane_report"
-                    }
-                    .to_owned(),
-                )
-            } else if entry.in_mode {
-                ("unknown".into(), "pane in mode".into())
-            } else if let Some(kind) = agent {
-                let target = format!("{}:{}.{}", entry.session, entry.window, entry.id);
-                cache::detect(self, &entry, kind, || {
-                    self.query(&["capture-pane", "-p", "-t", &target]).ok()
-                })
-            } else {
-                ("unknown".into(), "unrecognized process".into())
-            };
-            rows.push(Pane {
-                id: entry.id.to_owned(),
-                task: entry.task.to_owned(),
-                lane: entry.lane.to_owned(),
-                name,
-                agent: agent.map(str::to_owned),
-                state,
-                detail,
-                active: entry.active,
-                window: format!("{} {}", entry.index, entry.window_name),
-            });
+            rows.push(self.classify_entry(&entry, sampled_at, Duration::from_secs(3)));
         }
         Ok(rows)
+    }
+    fn classify_entry(&self, entry: &Entry<'_>, sampled_at: u64, timeout: Duration) -> Pane {
+        let event = lifecycle::fresh(entry.report, sampled_at);
+        let agent = event
+            .map(|(kind, _)| kind)
+            .or_else(|| detect::canonical_agent(entry.command))
+            .or_else(|| detect::launcher::identify(entry.pid, entry.command));
+        let name = if !entry.label.is_empty() {
+            entry.label.to_owned()
+        } else if let Some(agent) = agent {
+            format!("{agent} {}", entry.id)
+        } else {
+            format!(
+                "{} {}",
+                if entry.command.is_empty() {
+                    "shell"
+                } else {
+                    entry.command
+                },
+                entry.id
+            )
+        };
+        let (state, detail) = if entry.dead {
+            ("down".into(), "pane process exited".into())
+        } else if let Some((_, state)) = event {
+            (
+                state.to_owned(),
+                if entry.sample {
+                    "local_demo"
+                } else {
+                    "pane_report"
+                }
+                .to_owned(),
+            )
+        } else if entry.in_mode {
+            ("unknown".into(), "pane in mode".into())
+        } else if let Some(kind) = agent {
+            let target = format!("{}:{}.{}", entry.session, entry.window, entry.id);
+            cache::detect(self, entry, kind, || {
+                self.query_with_timeout(&["capture-pane", "-p", "-t", &target], timeout)
+                    .ok()
+            })
+        } else {
+            ("unknown".into(), "unrecognized process".into())
+        };
+        Pane {
+            id: entry.id.to_owned(),
+            task: entry.task.to_owned(),
+            lane: entry.lane.to_owned(),
+            name,
+            agent: agent.map(str::to_owned),
+            state,
+            detail,
+            active: entry.active,
+            window: format!("{} {}", entry.index, entry.window_name),
+        }
     }
 
     fn focus(&self, id: &str) -> io::Result<()> {
@@ -680,25 +711,42 @@ pub fn run() -> io::Result<()> {
             .ok_or_else(|| io::Error::other("missing target session"))?;
         if !matches!(
             args.peek().map(String::as_str),
-            Some("list" | "open" | "next" | "desk" | "board" | "task" | "lane")
+            Some(
+                "list"
+                    | "open"
+                    | "next"
+                    | "desk"
+                    | "board"
+                    | "task"
+                    | "lane"
+                    | "wait"
+                    | "inbox"
+                    | "handoff"
+                    | "accept"
+                    | "cancel"
+                    | "restore"
+                    | "history"
+            )
         ) {
-            return Err(io::Error::other(
-                "-t SESSION works with list, open, next, board, task or lane",
-            ));
+            return Err(io::Error::other("this command does not take -t SESSION"));
         }
         session_name(&name)?;
-        let listing = mux.query(&[
-            "list-sessions",
-            "-F",
-            "#{session_id} #{s/[\x01-\x1f\x7f]/ /:session_name}",
-        ])?;
-        let sid = listing
-            .lines()
-            .filter_map(|l| l.split_once(' '))
-            .find(|(id, n)| valid_id(id, '$') && *n == name)
-            .map(|(id, _)| id)
-            .ok_or_else(|| io::Error::other("target session not found"))?;
-        mux.anchor = Some(format!("{sid}:"));
+        if args.peek().is_some_and(|v| v == "wait" || v == "history") {
+            mux.anchor = Some(format!("={name}:"));
+        } else {
+            let listing = mux.query(&[
+                "list-sessions",
+                "-F",
+                "#{session_id} #{s/[\x01-\x1f\x7f]/ /:session_name}",
+            ])?;
+            let sid = listing
+                .lines()
+                .filter_map(|l| l.split_once(' '))
+                .find(|(id, n)| valid_id(id, '$') && *n == name)
+                .map(|(id, _)| id)
+                .ok_or_else(|| io::Error::other("target session not found"))?;
+            mux.anchor = Some(format!("{sid}:"));
+        }
     }
     let args: Vec<_> = args.collect();
     let opts: Vec<_> = args.iter().map(String::as_str).collect();
@@ -732,6 +780,17 @@ pub fn run() -> io::Result<()> {
         ["remote", "--print", host, name] => crate::extras::remote(host, name, true)?,
         ["remote", host] => crate::extras::remote(host, "main", false)?,
         ["remote", host, name] => crate::extras::remote(host, name, false)?,
+        ["wait", rest @ ..] => {
+            let status = wait::run(&mux, rest)?;
+            if status != 0 {
+                std::process::exit(i32::from(status));
+            }
+        }
+        ["fleet", rest @ ..] => fleet::run(rest)?,
+        ["inbox", rest @ ..] => inbox::run(&mux, rest)?,
+        [action @ ("handoff" | "accept" | "cancel" | "restore" | "history"), rest @ ..] => {
+            journal::run(&mux, action, rest)?
+        }
         ["next"] => mux.next()?,
         ["-h" | "--help" | "help"] => println!("{HELP}"),
         ["--version" | "-V"] => println!("kovan {}", env!("CARGO_PKG_VERSION")),

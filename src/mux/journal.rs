@@ -1,0 +1,435 @@
+//! Only explicit task metadata is persisted. No agent transcripts or input.
+use super::{lifecycle, parse_inventory, valid_id, Mux};
+use serde::{Deserialize, Serialize};
+use std::{
+    env,
+    fs::{self, DirBuilder, File, OpenOptions},
+    io::{self, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Pending {
+    pub id: String,
+    pub session: String,
+    pub from: String,
+    pub to: String,
+    pub task: String,
+    pub note: String,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Target {
+    server: String,
+    session_id: String,
+    window: String,
+    pid: u32,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum State {
+    Pending,
+    Assigning,
+    Accepted,
+    Cancelled,
+    Restored,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Record {
+    #[serde(flatten)]
+    item: Pending,
+    stage: String,
+    state: State,
+    created: u64,
+    updated: u64,
+    target: Target,
+    parent: Option<String>,
+}
+
+fn directory() -> io::Result<PathBuf> {
+    let root = env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join(".local/state"))
+        })
+        .ok_or_else(|| io::Error::other("set HOME or XDG_STATE_HOME"))?;
+    Ok(root.join("kovan"))
+}
+
+fn read(dir: &Path) -> io::Result<Vec<Record>> {
+    let file = dir.join("handoffs.json");
+    for (path, is_dir) in [(dir, true), (file.as_path(), false)] {
+        match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+            Err(e) => return Err(e),
+            Ok(m)
+                if (if is_dir { m.is_dir() } else { m.is_file() })
+                    && m.permissions().mode() & 0o077 == 0 => {}
+            _ => {
+                return Err(io::Error::other(
+                    "handoff storage must be private and link-free",
+                ))
+            }
+        }
+    }
+    let rows: Vec<Record> = serde_json::from_reader(File::open(file)?)?;
+    for r in &rows {
+        if !valid_id(&r.item.to, '%')
+            || !valid_id(&r.item.from, '%')
+            || !valid_id(&r.item.id, 'h')
+            || !printable(&r.item.task, 120)
+            || !printable(&r.item.note, 1000)
+            || !printable(&r.item.session, 256)
+            || !stage(&r.stage)
+        {
+            return Err(io::Error::other("invalid handoff record"));
+        }
+    }
+    Ok(rows)
+}
+
+// Serialize mutations on the directory, which survives atomic file replacement.
+fn save(dir: &Path, lock: &File, rows: &[Record]) -> io::Result<()> {
+    let tmp = dir.join(format!(
+        ".handoffs-{}-{}",
+        std::process::id(),
+        lifecycle::now()
+    ));
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    serde_json::to_writer(&mut f, rows)?;
+    f.write_all(b"\n")?;
+    f.sync_all()?;
+    fs::rename(tmp, dir.join("handoffs.json"))?;
+    lock.sync_all()
+}
+
+fn printable(s: &str, max: usize) -> bool {
+    !s.trim().is_empty()
+        && s.chars().count() <= max
+        && !s
+            .chars()
+            .any(|c| c.is_control() || matches!(c,'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+}
+fn stage(s: &str) -> bool {
+    matches!(s, "discover" | "build" | "verify" | "decide")
+}
+
+struct Scope {
+    server: String,
+    sid: String,
+    name: String,
+}
+fn scope(mux: &Mux) -> io::Result<Scope> {
+    let mut args = vec!["-N", "display-message", "-p"];
+    if let Some(anchor) = mux.anchor.as_deref() {
+        args.extend(["-t", anchor]);
+    }
+    args.push("#{pid}:#{start_time} #{session_id} #{session_name}");
+    let raw = mux.query(&args)?;
+    let mut fields = raw.splitn(3, ' ');
+    let server = fields.next().unwrap_or_default();
+    let sid = fields.next().unwrap_or_default();
+    let name = fields.next().unwrap_or_default();
+    if !valid_id(sid, '$')
+        || !printable(name, 256)
+        || server.split(':').count() != 2
+        || !server.split(':').all(|f| f.parse::<u64>().is_ok())
+        || mux
+            .anchor
+            .as_deref()
+            .is_some_and(|a| a.starts_with('$') && a != format!("{sid}:"))
+    {
+        return Err(io::Error::other("cannot resolve handoff session"));
+    }
+    Ok(Scope {
+        server: server.into(),
+        sid: sid.into(),
+        name: name.into(),
+    })
+}
+
+pub(super) fn pending(mux: &Mux, all: bool) -> io::Result<Vec<(String, Pending, String)>> {
+    let rows = read(&directory()?)?;
+    if rows.is_empty() {
+        return Ok(vec![]);
+    }
+    let s = scope(mux)?;
+    Ok(rows
+        .into_iter()
+        .filter(|r| {
+            matches!(r.state, State::Pending | State::Assigning)
+                && r.target.server == s.server
+                && (all || r.target.session_id == s.sid)
+        })
+        .map(|r| (r.target.session_id, r.item, r.stage))
+        .collect())
+}
+
+fn pane(mux: &Mux, s: &Scope, id: &str) -> io::Result<(Target, String)> {
+    let raw = mux.session_rows()?;
+    let e = parse_inventory(&raw)?
+        .into_iter()
+        .find(|e| e.session == s.sid && e.id == id && !e.dead && !e.in_mode && e.pid > 0)
+        .ok_or_else(|| {
+            io::Error::other("expected a live pane in this session outside copy mode")
+        })?;
+    Ok((
+        Target {
+            server: s.server.clone(),
+            session_id: s.sid.clone(),
+            window: e.window.into(),
+            pid: e.pid,
+        },
+        e.task.into(),
+    ))
+}
+
+fn apply(mux: &Mux, s: &Scope, id: &str, target: &Target, task: &str) -> io::Result<()> {
+    let (now, current) = pane(mux, s, id)?;
+    if now != *target || !current.is_empty() || scope(mux)?.server != s.server {
+        return Err(io::Error::other(
+            "destination changed or already has a task",
+        ));
+    }
+    // -o is the tmux-side no-overwrite guard, including concurrent assignments.
+    let addr = format!("{}:{}.{}", s.sid, target.window, id);
+    mux.query(&["set-option", "-po", "-t", &addr, "--", "@kovan-task", task])?;
+    let (after, title) = pane(mux, s, id)?;
+    if after != *target || title != task || scope(mux)?.server != s.server {
+        return Err(io::Error::other(
+            "task write could not be confirmed; inspect the destination",
+        ));
+    }
+    Ok(())
+}
+
+fn show(rows: &[Record], json: bool, single: bool) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    if json {
+        if single {
+            serde_json::to_writer(&mut out, &rows[0])?;
+        } else {
+            serde_json::to_writer(&mut out, rows)?;
+        }
+        writeln!(out)?;
+    } else {
+        for r in rows {
+            let p = &r.item;
+            let state = match r.state {
+                State::Pending => "pending",
+                State::Assigning => "assigning",
+                State::Accepted => "accepted",
+                State::Cancelled => "cancelled",
+                State::Restored => "restored",
+            };
+            writeln!(
+                out,
+                "{}  {}  {}  {}  {} → {}  {}\n    {}",
+                p.id, state, r.stage, p.session, p.from, p.to, p.task, p.note
+            )?;
+        }
+        if rows.is_empty() {
+            writeln!(out, "No recorded handoffs.")?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
+    let json = args.last() == Some(&"--json");
+    let args = args.strip_suffix(&["--json"]).unwrap_or(args);
+    let dir = directory()?;
+    if action == "history" {
+        if args.len() > 1 {
+            return Err(io::Error::other("history [ID] [--json]"));
+        }
+        let name = mux
+            .anchor
+            .as_deref()
+            .and_then(|a| a.strip_prefix('='))
+            .and_then(|a| a.strip_suffix(':'));
+        let rows: Vec<_> = read(&dir)?
+            .into_iter()
+            .filter(|r| {
+                name.is_none_or(|n| n == r.item.session)
+                    && args.first().is_none_or(|id| *id == r.item.id)
+            })
+            .collect();
+        if !args.is_empty() && rows.is_empty() {
+            return Err(io::Error::other("handoff not found"));
+        }
+        return show(&rows, json, false);
+    }
+    DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+    if !fs::symlink_metadata(&dir)?.is_dir() {
+        return Err(io::Error::other("invalid handoff directory"));
+    }
+    let lock = File::open(&dir)?;
+    lock.lock()?;
+    let mut rows = read(&dir)?;
+    let now = lifecycle::now();
+    let id = format!("h{}{:06}", now, rows.len() + 1);
+    let index = match (action, args) {
+        ("handoff", [from, to, "--note", note, flags @ ..]) => {
+            let label = match flags {
+                [] => "build",
+                ["--stage", label] if stage(label) => label,
+                _ => {
+                    return Err(io::Error::other(
+                        "stage must be discover, build, verify or decide",
+                    ))
+                }
+            };
+            if from == to || !printable(note, 1000) {
+                return Err(io::Error::other(
+                    "choose distinct panes and a short printable note",
+                ));
+            }
+            let s = scope(mux)?;
+            let (_, task) = pane(mux, &s, from)?;
+            let (target, current) = pane(mux, &s, to)?;
+            if !printable(&task, 120) || task.ends_with(';') || !current.is_empty() {
+                return Err(io::Error::other(
+                    "assign a source task and choose an unassigned destination",
+                ));
+            }
+            if rows.iter().any(|r| {
+                matches!(r.state, State::Pending | State::Assigning)
+                    && r.target == target
+                    && r.item.to == *to
+            }) {
+                return Err(io::Error::other(
+                    "destination already has a pending handoff",
+                ));
+            }
+            rows.push(Record {
+                item: Pending {
+                    id,
+                    session: s.name,
+                    from: from.to_string(),
+                    to: to.to_string(),
+                    task,
+                    note: note.to_string(),
+                },
+                stage: label.into(),
+                state: State::Pending,
+                created: now,
+                updated: now,
+                target,
+                parent: None,
+            });
+            rows.len() - 1
+        }
+        ("cancel" | "accept", [key]) | ("restore", [key, _]) => {
+            let n = rows
+                .iter()
+                .position(|r| r.item.id == *key)
+                .ok_or_else(|| io::Error::other("handoff not found"))?;
+            let r = &mut rows[n];
+            if action == "restore" {
+                let s = scope(mux)?;
+                let to = args[1];
+                let (target, _) = pane(mux, &s, to)?;
+                let mut copy = r.clone();
+                copy.parent = Some(r.item.id.clone());
+                copy.item.id = id;
+                copy.item.session = s.name.clone();
+                copy.item.to = to.into();
+                copy.state = State::Pending;
+                copy.created = now;
+                copy.updated = now;
+                copy.target = target;
+
+                rows.push(copy);
+                rows.len() - 1
+            } else {
+                if !matches!(r.state, State::Pending | State::Assigning) {
+                    return Err(io::Error::other("handoff is already closed"));
+                }
+                if action == "cancel" {
+                    // A bare, explicit cancellation also works after server exit.
+                    if !mux.socket.is_empty()
+                        || mux.anchor.as_deref().is_some_and(|a| a.starts_with('$'))
+                    {
+                        let s = scope(mux)?;
+                        if r.target.server != s.server || r.target.session_id != s.sid {
+                            return Err(io::Error::other("wrong server or session"));
+                        }
+                    }
+                    r.state = State::Cancelled;
+                }
+                r.updated = now;
+                n
+            }
+        }
+        _ => {
+            return Err(io::Error::other(
+                "see kovan --help for handoff, accept, cancel and restore usage",
+            ))
+        }
+    };
+    if matches!(action, "accept" | "restore") {
+        let s = scope(mux)?;
+        let r = &rows[index];
+        let (actual, title) = pane(mux, &s, &r.item.to)?;
+        let recovered = r.state == State::Assigning && title == r.item.task;
+        if actual != r.target || (!title.is_empty() && !recovered) {
+            return Err(io::Error::other(
+                "destination changed or already has a task",
+            ));
+        }
+        // tmux and a file cannot share a transaction. Persist intent first, so
+        // a crash can be reconciled by accepting the same record again.
+        if !recovered {
+            rows[index].state = State::Assigning;
+            save(&dir, &lock, &rows)?;
+            let r = &rows[index];
+            apply(mux, &s, &r.item.to, &r.target, &r.item.task).map_err(|e| {
+                io::Error::other(format!(
+                    "{e}. Inspect history {} before retrying",
+                    r.item.id
+                ))
+            })?;
+        }
+        let r = &mut rows[index];
+        r.state = if r.parent.is_some() {
+            State::Restored
+        } else {
+            State::Accepted
+        };
+        r.updated = lifecycle::now();
+    }
+    save(&dir, &lock, &rows).map_err(|e| {
+        io::Error::other(format!(
+            "history save failed ({e}); inspect task before retrying"
+        ))
+    })?;
+    show(&rows[index..=index], json, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn printable_notes_and_stages() {
+        assert!(printable("Review the sidebar ✓", 1000));
+        for invalid in ["", " ", "\x1b[2J", "\u{202e}hello", &"a".repeat(1001)] {
+            assert!(!printable(invalid, 1000));
+        }
+        for valid in ["discover", "build", "verify", "decide"] {
+            assert!(stage(valid));
+        }
+        assert!(!stage("run"));
+    }
+}

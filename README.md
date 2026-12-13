@@ -11,6 +11,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#take-a-tour">Demo</a> ·
   <a href="#the-workspace">Workspace</a> ·
+  <a href="#hand-work-to-another-pane">Handoffs</a> ·
   <a href="#keyboard-guide">Keys</a> ·
   <a href="#how-it-works">Architecture</a> ·
   <a href="#sources-and-credits">Sources &amp; credits</a>
@@ -162,6 +163,43 @@ In the board, use **h j k l** or the **arrow keys** to move, **1–4** to assign
 
 Automatic placement sends working panes to **Doing**, blocked or down panes to **Review**, explicit completions to **Done**, and remaining panes to **Todo**. Manual placement changes the card’s lane without changing the agent’s state. Titles and overrides live in tmux pane options and disappear with the pane.
 
+### Hand work to another pane
+
+See who needs input, wait for one pane or leave an explicit review request. All commands work without a model API. Use two live pane IDs from the same session and replace `%2` and `%5` below.
+
+```sh
+kovan inbox
+kovan inbox --all --json
+kovan wait %2 --until blocked,done --timeout-ms 30000 --json
+kovan task %2 "Check the checkout totals"
+kovan handoff %2 %5 --note "Compare the receipt with the cart" --stage verify
+```
+
+The last command prints a handoff ID. Replace `ID` with that value. The source keeps its task. An operator accepts or cancels the request. KOVAN never types into the destination or starts an agent.
+
+```sh
+kovan history ID
+kovan accept ID
+kovan history --json
+```
+
+- **Inbox** orders blocked panes, retained exits, open requests and completions. It omits handoff notes and raw screen text. Use `-t SESSION` for one session or `inbox --all` for one server. Incomplete scans return nonzero.
+- **Wait** accepts one or more of `working,idle,blocked,done,down`. It exits with 0 on a match, 124 on timeout (default 30 seconds) and 1 on errors, including a missing pane. Only a retained exit counts as `down`.
+- **Handoff** supports `discover`, `build` (default), `verify` and `decide`. The stages are labels. An operator can pass a task between different tools without granting execution rights. Use `kovan cancel ID` to close a request, including an old one after server shutdown. Cancellation never clears a pane.
+- **Recovery** uses `kovan restore ID %7` to copy the title to an empty pane and record the parent ID. Inspect the note in history. Agent conversations, processes and shell state are never restored. Each restore creates a separate record. If an interrupted update shows `assigning`, inspect the destination and retry `kovan accept ID` on that record to reconcile it.
+- **Storage** uses `$XDG_STATE_HOME/kovan/handoffs.json` or `~/.local/state/kovan/handoffs.json`. This private, plain-text file contains titles, notes, stages, timestamps and local target identifiers. Keep sensitive data out of notes. History spans local servers. With `-t`, history filters by the recorded session name even offline, while the live inbox follows session renames.
+
+### Compare saved inboxes
+
+Export an inbox on each machine and bring the files together through your normal file transfer process. Use a private directory because labels and task titles are visible. For example, on the first host run `kovan inbox --all --json > studio.json`. After collecting a second snapshot, run
+
+```sh
+kovan fleet studio=studio.json lab=lab.json
+kovan fleet studio=studio.json lab=lab.json --html > overview.html
+```
+
+The text and self-contained HTML views show age at export. They never initiate a network connection. Refresh the files to update the view. Host labels are supplied by the operator.
+
 ### Review code and pull requests
 
 ```sh
@@ -223,6 +261,7 @@ The first command prints the planned command without connecting. The second uses
 | Observation | Session inventory, screen snapshots and title-change notifications | [Rust transport](src/mux.rs) · [Event listener](src/watch.rs) |
 | Detection | Provider identification, rule selection and conservative fallback | [Detector](src/detect) · [22 manifests](src/detect/manifests) |
 | Coordination | Short-lived status reports and manual task ownership | [Lifecycle](src/mux/lifecycle.rs) · [Tasks](src/mux/tasks.rs) |
+| Handoffs | Human-approved task transfer, local history and snapshots | [Journal](src/mux/journal.rs) · [Inbox](src/mux/inbox.rs) · [Wait](src/mux/wait.rs) · [Fleet](src/mux/fleet.rs) |
 | Interface | Sidebar, board, diff viewer and examples | [Sidebar](src/sidebar.rs) · [Board](src/board.rs) · [Review](src/review.rs) · [Demo](src/sample.rs) |
 
 The sidebar listens for tmux title changes and coalesces bursts. Periodic snapshots cover text-only activity and gaps when the event listener rearms. KOVAN reads visible screens for recognized agents. Pane labels and rule names appear in JSON, while raw titles and screen contents stay out of it.

@@ -1,0 +1,303 @@
+//! Wait for a single observed pane state without focusing or writing to it.
+use super::{lifecycle, parse_inventory, Entry, Mux, PANE_FORMAT};
+use std::{
+    io, thread,
+    time::{Duration, Instant},
+};
+
+const POLL: Duration = Duration::from_millis(100);
+const USAGE: &str = "wait %ID --until STATE[,STATE] [--timeout-ms N] [--json]";
+
+struct Options<'a> {
+    id: &'a str,
+    states: Vec<&'a str>,
+    timeout: Duration,
+    json: bool,
+}
+
+fn invalid(msg: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, msg)
+}
+
+fn parse<'a>(args: &[&'a str]) -> io::Result<Options<'a>> {
+    let Some((&id, mut flags)) = args.split_first() else {
+        return Err(invalid(USAGE));
+    };
+    let number = id.strip_prefix('%').and_then(|n| n.parse::<u32>().ok());
+    if !number.is_some_and(|n| format!("%{n}") == id) {
+        return Err(invalid("expected a numeric pane ID such as %2"));
+    }
+    let mut states = Vec::new();
+    let mut timeout = None;
+    let mut json = false;
+    while !flags.is_empty() {
+        match flags {
+            ["--until", list, rest @ ..] if states.is_empty() => {
+                // Unknown can also mean an unreadable capture; it cannot prove success.
+                for state in list.split(',') {
+                    if !matches!(state, "idle" | "working" | "blocked" | "done" | "down")
+                        || states.contains(&state)
+                    {
+                        return Err(invalid(
+                            "choose distinct states from idle, working, blocked, done, down",
+                        ));
+                    }
+                    states.push(state);
+                }
+                flags = rest;
+            }
+            ["--timeout-ms", value, rest @ ..]
+                if timeout.is_none() && value.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                timeout = Some(
+                    value
+                        .parse::<u64>()
+                        .map_err(|_| invalid("invalid timeout in milliseconds"))?,
+                );
+                flags = rest;
+            }
+            ["--json", rest @ ..] if !json => {
+                json = true;
+                flags = rest;
+            }
+            _ => return Err(invalid(USAGE)),
+        }
+    }
+    if states.is_empty() {
+        return Err(invalid(USAGE));
+    }
+    Ok(Options {
+        id,
+        states,
+        timeout: Duration::from_millis(timeout.unwrap_or(30_000)),
+        json,
+    })
+}
+
+// The server emits its PID, startup time and session creation time together
+// with the target's inventory row. The pane output counter changes on every
+// write and cannot identify a process. On Linux also check kernel start ticks.
+#[derive(PartialEq, Eq)]
+struct Identity {
+    server: String,
+    session: String,
+    window: String,
+    pid: u32,
+    started: Option<u64>,
+    dead: bool,
+}
+
+#[cfg(target_os = "linux")]
+fn start_ticks(pid: u32) -> Option<u64> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    // Field 2 is parenthesized and may contain spaces, ')' and non-UTF8 bytes.
+    let end = stat.iter().rposition(|&b| b == b')')?;
+    std::str::from_utf8(&stat[end + 1..])
+        .ok()?
+        .split_ascii_whitespace()
+        .nth(19)?
+        .parse()
+        .ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn start_ticks(_: u32) -> Option<u64> {
+    None
+}
+
+impl Identity {
+    fn accepts(&self, other: &Self) -> bool {
+        self.server==other.server && self.session==other.session && self.window==other.window &&
+            // tmux clears pane_pid on exit. A retained dead pane is distinct
+            // from a missing target, and a later respawn invalidates the wait.
+            (other.dead || (!self.dead && self.pid==other.pid && self.started==other.started))
+    }
+}
+
+fn target<'a>(raw: &'a str, id: &str) -> io::Result<(Identity, Entry<'a>)> {
+    if raw.is_empty() {
+        return Err(io::Error::other("wait target is no longer available"));
+    }
+    if raw.contains('\n') {
+        return Err(io::Error::other(
+            "ambiguous pane membership; select one session with -t",
+        ));
+    }
+    let (server, body) = raw
+        .split_once(' ')
+        .ok_or_else(|| io::Error::other("missing tmux identity"))?;
+    if server.split(':').count() != 3
+        || !server.split(':').all(|field| field.parse::<u64>().is_ok())
+    {
+        return Err(io::Error::other("invalid tmux identity"));
+    }
+    let row = parse_inventory(body)?
+        .pop()
+        .filter(|row| row.id == id && (row.dead || row.pid > 0))
+        .ok_or_else(|| io::Error::other("wait requires a non-sidebar target"))?;
+    let pin = Identity {
+        server: server.to_string(),
+        session: row.session.into(),
+        window: row.window.into(),
+        pid: row.pid,
+        started: if row.dead { None } else { start_ticks(row.pid) },
+        dead: row.dead,
+    };
+    Ok((pin, row))
+}
+
+fn remaining(end: Instant) -> io::Result<Duration> {
+    end.checked_duration_since(Instant::now())
+        .filter(|t| !t.is_zero())
+        .ok_or_else(|| io::ErrorKind::TimedOut.into())
+}
+
+fn observe(mux: &Mux, opts: &Options<'_>, end: Instant, last: &mut String) -> io::Result<()> {
+    // Filtering in tmux avoids fetching other panes' labels, titles or screens.
+    let filter = format!("#{{==:#{{pane_id}},{}}}", opts.id);
+    let template = format!("#{{pid}}:#{{start_time}}:#{{session_created}} {PANE_FORMAT}");
+    let mut args = vec!["-N", "list-panes"];
+    match mux.anchor.as_deref() {
+        Some(anchor) => args.extend(["-s", "-t", anchor]),
+        None => args.push("-a"),
+    }
+    args.extend(["-f", &filter, "-F", &template]);
+    let read = || mux.query_with_timeout(&args, remaining(end)?);
+    let mut pin: Option<Identity> = None;
+    loop {
+        let raw = read()?;
+        let (identity, entry) = target(&raw, opts.id)?;
+        if pin.as_ref().is_some_and(|old| !old.accepts(&identity)) {
+            return Err(io::Error::other("wait target was replaced or moved"));
+        }
+        pin = Some(identity);
+        *last = mux
+            .classify_entry(&entry, lifecycle::now(), remaining(end)?)
+            .state;
+        if opts.states.contains(&last.as_str()) {
+            // Capture may have raced a move, exit or respawn. Verify membership
+            // after classification without requiring output to stop changing.
+            let confirmed = read()?;
+            let (latest, row) = target(&confirmed, opts.id)?;
+            if !pin.as_ref().is_some_and(|old| old.accepts(&latest)) {
+                return Err(io::Error::other("wait target changed during observation"));
+            }
+            if entry.dead == row.dead
+                && entry.report == row.report
+                && entry.command == row.command
+                && entry.in_mode == row.in_mode
+                && entry.title == row.title
+            {
+                remaining(end)?;
+                return Ok(());
+            }
+        }
+        thread::sleep(POLL.min(remaining(end)?));
+    }
+}
+
+pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<u8> {
+    let start = Instant::now();
+    let opts = parse(args)?;
+    let end = start
+        .checked_add(opts.timeout)
+        .ok_or_else(|| invalid("timeout out of range"))?;
+    let mut state = String::from("unknown");
+    let matched = match observe(mux, &opts, end, &mut state) {
+        Ok(()) => true,
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => false,
+        Err(e) => return Err(e),
+    };
+    if opts.json {
+        println!(
+            "{}",
+            serde_json::json!({"id":opts.id,"state":state,"matched":matched,
+            "timed_out":!matched,"elapsed_ms":start.elapsed().as_millis()})
+        );
+    } else if matched {
+        println!("{} {}", opts.id, state);
+    } else {
+        eprintln!("{} timed out (last observation: {state})", opts.id);
+    }
+    Ok(if matched { 0 } else { 124 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn flags_have_one_unambiguous_meaning() {
+        let opts = parse(&[
+            "%0",
+            "--json",
+            "--timeout-ms",
+            "7",
+            "--until",
+            "blocked,done",
+        ])
+        .unwrap();
+        assert_eq!(opts.timeout, Duration::from_millis(7));
+        assert_eq!(opts.states, ["blocked", "done"]);
+        assert!(opts.json);
+        for args in [
+            "%1",
+            "1 --until idle",
+            "%01 --until idle",
+            "%+2 --until idle",
+            "%2 --until unknown",
+            "%2 --until idle,",
+            "%2 --until idle,idle",
+            "%2 --until idle --until done",
+            "%2 --until down --json --json",
+            "%2 --until down --timeout-ms -1",
+            "%2 --until down --timeout-ms 1 --timeout-ms 2",
+            "%2 --until done --focus",
+        ] {
+            assert!(
+                parse(&args.split_ascii_whitespace().collect::<Vec<_>>()).is_err(),
+                "{args}"
+            );
+        }
+    }
+    #[test]
+    fn identity_excludes_output_but_rejects_pid_reuse_and_session_changes() {
+        let pin = || Identity {
+            server: "42:12:34".into(),
+            session: "$1".into(),
+            window: "@1".into(),
+            pid: 42,
+            started: Some(1),
+            dead: false,
+        };
+        assert!(pin().accepts(&pin()));
+        assert!(!pin().accepts(&Identity {
+            started: Some(2),
+            ..pin()
+        }));
+        assert!(!pin().accepts(&Identity {
+            session: "$2".into(),
+            ..pin()
+        }));
+        assert!(!pin().accepts(&Identity {
+            server: "42:13:34".into(),
+            ..pin()
+        }));
+        let exited = Identity {
+            pid: 0,
+            dead: true,
+            started: None,
+            ..pin()
+        };
+        assert!(pin().accepts(&exited));
+        assert!(!exited.accepts(&pin()));
+        assert!(target("one\ntwo", "%1").is_err());
+        assert!(target("", "%1").is_err());
+    }
+    #[test]
+    fn expired_budget_never_starts_a_client() {
+        assert_eq!(
+            remaining(Instant::now()).unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+    }
+}

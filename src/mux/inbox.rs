@@ -1,0 +1,412 @@
+//! Read-only attention snapshot. Poll each tmux session independently.
+//! Rendering uses an allowlist of fields shared by text and JSON.
+use super::{journal, valid_id, Mux, Pane};
+use serde::Serialize;
+use std::io::{self, Write};
+
+const HELP: &str = "kovan [-L NAME | -S SOCKET] [-t SESSION] inbox [--json] [--all]
+Show blocked panes, exited panes, pending handoffs and completed work.
+Use --all for every session on this socket, or -t SESSION for one session.
+Reading this report leaves focus, tasks and handoff acknowledgements unchanged.";
+
+pub(super) fn clean(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\u{061c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}' => '�',
+            c if c.is_control() => '�',
+            _ => c,
+        })
+        .collect()
+}
+
+#[derive(Serialize)]
+struct Session {
+    id: String,
+    name: String,
+}
+
+fn sessions(mux: &Mux, all: bool) -> io::Result<Vec<Session>> {
+    const FORMAT: &str = "#{session_id}\x1f#{s/[\x01-\x1f\x7f]/ /:session_name}";
+    let raw = if all {
+        mux.query(&["-N", "list-sessions", "-F", FORMAT])?
+    } else {
+        let mut args = vec!["-N", "display-message", "-p"];
+        if let Some(target) = mux.anchor.as_deref() {
+            args.extend(["-t", target]);
+        }
+        args.push(FORMAT);
+        mux.query(&args)?
+    };
+    let mut rows = Vec::new();
+    for line in raw.lines() {
+        let (id, name) = line
+            .split_once('\x1f')
+            .filter(|(id, name)| valid_id(id, '$') && !name.is_empty() && !name.contains('\x1f'))
+            .ok_or_else(|| io::Error::other("invalid session metadata"))?;
+        rows.push(Session {
+            id: id.into(),
+            name: clean(name),
+        });
+    }
+    if rows.is_empty() || (!all && rows.len() != 1) {
+        return Err(io::Error::other("missing or ambiguous session"));
+    }
+    if !all
+        && mux
+            .anchor
+            .as_deref()
+            .and_then(|s| s.split_once(':'))
+            .is_some_and(|(expected, _)| expected != rows[0].id)
+    {
+        return Err(io::Error::other("target session changed"));
+    }
+    rows.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    Ok(rows)
+}
+
+#[derive(Serialize)]
+struct Item {
+    state: &'static str,
+    session: String,
+    id: String,
+    task: String,
+    #[serde(flatten)]
+    source: Source,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Source {
+    Pane {
+        window: String,
+        name: String,
+        active: bool,
+    },
+    Handoff {
+        stage: String,
+        from: String,
+        to: String,
+    },
+}
+
+#[derive(Default, Serialize)]
+struct Report {
+    captured_ms: u64,
+    scope: &'static str,
+    sessions: Vec<Session>,
+    items: Vec<Item>,
+    errors: Vec<String>,
+    complete: bool,
+    working: usize,
+    idle: usize,
+    unknown: usize,
+}
+
+impl Report {
+    fn add_pane(&mut self, session: &str, row: Pane) {
+        let state = match row.state.as_str() {
+            "blocked" => "blocked",
+            "down" => "down",
+            "done" => "done",
+            "working" => {
+                self.working += 1;
+                return;
+            }
+            "idle" => {
+                self.idle += 1;
+                return;
+            }
+            _ => {
+                self.unknown += 1;
+                if row.detail == "snapshot unavailable" {
+                    self.errors.push(format!(
+                        "{} {} · pane snapshot unavailable",
+                        clean(session),
+                        clean(&row.id)
+                    ));
+                }
+                return;
+            }
+        };
+        self.items.push(Item {
+            state,
+            session: clean(session),
+            id: clean(&row.id),
+            task: clean(&row.task),
+            source: Source::Pane {
+                window: clean(&row.window),
+                name: clean(&row.name),
+                active: row.active,
+            },
+        });
+    }
+
+    fn add_handoff(&mut self, row: journal::Pending, stage: String) {
+        // Do not serialize Pending directly. Its note belongs in the journal.
+        self.items.push(Item {
+            state: "pending",
+            session: clean(&row.session),
+            id: clean(&row.id),
+            task: clean(&row.task),
+            source: Source::Handoff {
+                stage,
+                from: clean(&row.from),
+                to: clean(&row.to),
+            },
+        });
+    }
+
+    fn finish(&mut self) {
+        let rank = |item: &Item| match item.state {
+            "blocked" => 0,
+            "down" => 1,
+            "pending" => 2,
+            _ => 3,
+        };
+        self.items.sort_by(|a, b| {
+            rank(a)
+                .cmp(&rank(b))
+                .then(a.session.cmp(&b.session))
+                .then(a.id.len().cmp(&b.id.len()))
+                .then(a.id.cmp(&b.id))
+        });
+        self.complete = self.errors.is_empty();
+    }
+
+    fn render(&self, out: &mut impl Write) -> io::Result<()> {
+        let scope = match self.sessions.as_slice() {
+            [session] if self.scope == "session" => session.name.clone(),
+            [session] => format!("1 session ({})", session.name),
+            rows => format!("{} sessions", rows.len()),
+        };
+        writeln!(
+            out,
+            "KOVAN  INBOX   ·   {scope}   ·   {} item{}{}",
+            self.items.len(),
+            if self.items.len() == 1 { "" } else { "s" },
+            if self.complete {
+                ""
+            } else {
+                "   ·   INCOMPLETE"
+            }
+        )?;
+        for error in &self.errors {
+            writeln!(out, "! {error}")?;
+        }
+        if self.complete && self.items.is_empty() {
+            writeln!(
+                out,
+                "No blocked, down or completed panes and no pending handoffs."
+            )?;
+        }
+        for item in &self.items {
+            write!(
+                out,
+                "{:<8}  {}  {}  ",
+                item.state.to_ascii_uppercase(),
+                item.session,
+                item.id
+            )?;
+            match &item.source {
+                Source::Pane {
+                    window,
+                    name,
+                    active,
+                } => {
+                    let label = name
+                        .rsplit_once(' ')
+                        .filter(|(label, id)| !label.is_empty() && *id == item.id)
+                        .map_or(name.as_str(), |(label, _)| label);
+                    write!(
+                        out,
+                        "{}{}  ·  {window}",
+                        if *active { "* " } else { "" },
+                        label
+                    )?;
+                }
+                Source::Handoff { from, to, stage } => write!(out, "{from} → {to}  ·  {stage}")?,
+            }
+            if !item.task.is_empty() {
+                write!(out, "  ·  {}", item.task)?;
+            }
+            writeln!(out)?;
+        }
+        writeln!(
+            out,
+            "{} working   ·   {} idle   ·   {} unknown   ·   * active pane",
+            self.working, self.idle, self.unknown
+        )
+    }
+}
+
+fn collect(mux: &Mux, all: bool) -> Report {
+    let mut report = Report {
+        captured_ms: super::lifecycle::now(),
+        scope: if all { "all" } else { "session" },
+        ..Report::default()
+    };
+    let targets = match sessions(mux, all) {
+        Ok(rows) => rows,
+        Err(_) => {
+            report
+                .errors
+                .push("Session lookup failed. Check the tmux socket and session.".into());
+            return report;
+        }
+    };
+    let mut pinned = mux.clone();
+    for session in &targets {
+        pinned.anchor = Some(format!("{}:", session.id));
+        match pinned.list() {
+            Ok(panes) => {
+                for pane in panes {
+                    report.add_pane(&session.name, pane);
+                }
+            }
+            Err(_) => report.errors.push(format!(
+                "{} ({}) · pane inventory unavailable",
+                session.name, session.id
+            )),
+        }
+    }
+    match journal::pending(if all { mux } else { &pinned }, all) {
+        Ok(rows) => {
+            for (sid, mut row, stage) in rows {
+                if let Some(active) = targets.iter().find(|t| t.id == sid) {
+                    row.session.clone_from(&active.name);
+                    report.add_handoff(row, stage);
+                }
+            }
+        }
+        Err(_) => report.errors.push("Pending handoffs unavailable.".into()),
+    }
+    report.sessions = targets;
+    report.finish();
+    report
+}
+
+pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
+    if matches!(args, ["--help" | "-h"]) {
+        println!("{HELP}");
+        return Ok(());
+    }
+    let (mut all, mut json) = (false, false);
+    for arg in args {
+        match *arg {
+            "--all" if !all => all = true,
+            "--json" if !json => json = true,
+            _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, HELP)),
+        }
+    }
+    if all && mux.anchor.as_deref().is_some_and(|s| s.starts_with('$')) {
+        return Err(io::Error::other("choose either -t SESSION or --all"));
+    }
+    let report = collect(mux, all);
+    let mut out = io::stdout().lock();
+    if json {
+        serde_json::to_writer(&mut out, &report)?;
+        writeln!(out)?;
+    } else {
+        report.render(&mut out)?;
+    }
+    if !report.complete {
+        return Err(io::Error::other(
+            "inbox incomplete; see report for unavailable reads",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pane(id: &str, state: &str) -> Pane {
+        Pane {
+            id: id.into(),
+            name: "Tasarım\x1b]2;bad\u{7}".into(),
+            window: "0 work\narea".into(),
+            agent: Some("claude".into()),
+            state: state.into(),
+            detail: "hidden-detail".into(),
+            active: true,
+            task: "Layout\u{202e}fix".into(),
+            lane: String::new(),
+        }
+    }
+
+    #[test]
+    fn orders_items_and_excludes_notes_and_control_text() {
+        let mut report = Report::default();
+        for (id, state) in [
+            ("%1", "done"),
+            ("%10", "blocked"),
+            ("%2", "blocked"),
+            ("%8", "idle"),
+            ("%4", "working"),
+            ("%5", "down"),
+        ] {
+            report.add_pane("east", pane(id, state));
+        }
+        report.add_handoff(
+            journal::Pending {
+                id: "h3".into(),
+                from: "%1".into(),
+                to: "%8".into(),
+                session: "east".into(),
+                task: "Check\u{9b}panel".into(),
+                note: "private-body".into(),
+            },
+            "verify".into(),
+        );
+        report.finish();
+        let ids: Vec<_> = report.items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["%2", "%10", "%5", "h3", "%1"]);
+        assert_eq!((report.idle, report.working), (1, 1));
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["items"][0]["active"], true);
+        assert_eq!(json["items"][3]["kind"], "handoff");
+        assert_eq!(json["items"][3]["session"], "east");
+        assert!(json["items"][3].get("note").is_none());
+        let mut text = Vec::new();
+        report.render(&mut text).unwrap();
+        for s in [String::from_utf8(text).unwrap(), json.to_string()] {
+            assert!(s.contains("Tasarım"));
+            assert!(!s.contains("private-body"));
+            assert!(!s.contains("hidden-detail"));
+            assert!(!s.contains(['\x1b', '\u{9b}', '\u{202e}']));
+        }
+    }
+
+    #[test]
+    fn missing_snapshot_cannot_look_like_an_empty_inbox() {
+        let mut report = Report::default();
+        let mut row = pane("%4", "unknown");
+        row.detail = "snapshot unavailable".into();
+        report.add_pane("east", row);
+        report.finish();
+        assert!(!report.complete);
+        assert_eq!(report.unknown, 1);
+        let mut text = Vec::new();
+        report.render(&mut text).unwrap();
+        let output = String::from_utf8(text).unwrap();
+        assert!(output.contains("INCOMPLETE"));
+        assert!(output.contains("east %4"));
+        assert!(!output.contains("No blocked"));
+    }
+
+    #[test]
+    fn conflicting_scopes_and_duplicate_flags_fail_before_querying() {
+        let mux = Mux {
+            socket: vec![],
+            anchor: Some("$7:".into()),
+        };
+        assert!(run(&mux, &["--all", "--json"]).is_err());
+        assert!(run(&mux, &["--json", "--json"]).is_err());
+        assert!(run(&mux, &["--notes"]).is_err());
+    }
+}
