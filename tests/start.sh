@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+unset TMUX TMUX_PANE
+dir=$(mktemp -d "${TMPDIR:-/tmp}/kv-start.XXXXXX")
+socket="$dir/test.sock"
+bin=${KOVAN_BIN:-./target/debug/kovan}
+export HOME="$dir" SHELL=/bin/sh
+trap 'if [[ -S $socket ]]; then tmux -S "$socket" kill-session -t "=garden" 2>/dev/null || true; tmux -S "$socket" kill-session -t "=neighbor"; fi' EXIT
+tmux -S "$socket" -f /dev/null new-session -d -s neighbor /bin/cat
+tmux -S "$socket" set-option -g mouse off
+if "$bin" -S "$socket" start --detach neighbor 2>/dev/null; then exit 1; fi
+"$bin" -S "$socket" start --detach garden &
+starter=$!
+"$bin" -S "$socket" start --detach garden
+wait "$starter"
+if "$bin" -S "$socket" -t garden start --detach other 2>/dev/null; then exit 1; fi
+"$bin" -S "$socket" -t garden list | jq -e 'length==1' >/dev/null
+before=$(tmux -S "$socket" list-panes -s -t garden: -F '#{pane_id} #{pane_pid}')
+"$bin" -S "$socket" start --detach garden
+[[ $(tmux -S "$socket" list-panes -s -t garden: -F '#{pane_id} #{pane_pid}') == "$before" ]]
+[[ $(tmux -S "$socket" show-options -v -t garden mouse) == on ]]
+[[ $(tmux -S "$socket" show-options -gv mouse) == off ]]
+if "$bin" -S "$socket" start --detach 'no:bad' 2>/dev/null; then exit 1; fi
+if "$bin" -S "$socket" start --detach '-invalid' 2>/dev/null; then exit 1; fi
+[[ $(tmux -S "$socket" list-sessions -F '#{session_name}' | wc -l) -eq 2 ]]
+[[ $(tmux -S "$socket" list-panes -t neighbor: -F '#{pane_id}' | wc -l) -eq 1 ]]
+"$bin" -S "$socket" -t neighbor open &
+first=$!
+"$bin" -S "$socket" -t neighbor open &
+second=$!
+wait "$first"
+wait "$second"
+[[ $(tmux -S "$socket" list-panes -t neighbor: -F '#{@kovan-sidebar}' | grep -c '^1$') -eq 1 ]]
+echo "PASS  dedicated shell, idempotent resume, session-local mouse, invalid names"

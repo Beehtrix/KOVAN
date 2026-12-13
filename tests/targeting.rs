@@ -1,0 +1,244 @@
+//! Real tmux regressions for a window that moves or gains a second session.
+#![cfg(unix)]
+
+use std::{
+    env, fs,
+    io::ErrorKind,
+    os::unix::fs::{DirBuilderExt, FileTypeExt},
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const KOVAN: &str = env!("CARGO_BIN_EXE_kovan");
+
+struct Server {
+    socket: PathBuf,
+    sessions: Vec<&'static str>,
+}
+
+fn checked(output: Output) -> String {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim_end().into()
+}
+
+impl Server {
+    fn start() -> Option<Self> {
+        let mut base = env::temp_dir();
+        if !base.is_absolute() || base.as_os_str().len() > 55 {
+            base = PathBuf::from("/tmp");
+        }
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = base.join(format!("kt-{}-{stamp:x}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let server = Self {
+            socket: dir.join("sock"),
+            sessions: Vec::new(),
+        };
+        let version = server.command("tmux").arg("-V").output();
+        if matches!(&version,Err(e) if e.kind()==ErrorKind::NotFound) {
+            eprintln!("SKIP targeting integration: tmux unavailable");
+            return None;
+        }
+        checked(version.unwrap());
+        Some(server)
+    }
+
+    fn command(&self, exe: &str) -> Command {
+        let dir = self.socket.parent().unwrap();
+        let core = Path::new(KOVAN)
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("core");
+        let path = env::var_os("PATH").unwrap_or_default();
+        let search = env::join_paths(std::iter::once(core).chain(env::split_paths(&path))).unwrap();
+        let mut command = Command::new(exe);
+        command
+            .current_dir(dir)
+            .stdin(Stdio::null())
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .env("HOME", dir)
+            .env("XDG_CONFIG_HOME", dir)
+            .env("TMPDIR", dir)
+            .env("PATH", search)
+            .arg("-S")
+            .arg(&self.socket);
+        command
+    }
+
+    fn tmux(&self, args: &[&str]) -> String {
+        checked(self.command("tmux").args(args).output().unwrap())
+    }
+
+    fn session(&mut self, name: &'static str, window: &str) {
+        self.tmux(&[
+            "-f",
+            "/dev/null",
+            "new-session",
+            "-d",
+            "-s",
+            name,
+            "-n",
+            window,
+            "-x",
+            "120",
+            "-y",
+            "30",
+            "/bin/cat",
+            "-u",
+        ]);
+        self.sessions.push(name);
+    }
+
+    fn open(&self) -> Output {
+        self.command(KOVAN)
+            .args(["-t", "origin", "open"])
+            .output()
+            .unwrap()
+    }
+
+    fn wait_for_sidebar(&self, side: &str, expected: &str, forbidden: &str) {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let frame = self.tmux(&["capture-pane", "-p", "-t", side]);
+            assert!(
+                !frame.contains(forbidden),
+                "foreign pane in sidebar:\n{frame}"
+            );
+            if frame.contains(expected) {
+                return;
+            }
+            assert!(
+                Instant::now() < end,
+                "missing {expected} in sidebar:\n{frame}"
+            );
+            thread::sleep(Duration::from_millis(40));
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if !fs::symlink_metadata(&self.socket).is_ok_and(|m| m.file_type().is_socket()) {
+            return;
+        }
+        let mut ok = true;
+        for session in self.sessions.iter().rev() {
+            let result = self
+                .command("tmux")
+                .args(["kill-session", "-t", &format!("={session}")])
+                .output();
+            ok &= result.is_ok_and(|o| o.status.success());
+        }
+        if !thread::panicking() {
+            assert!(ok, "private test session teardown failed");
+        }
+    }
+}
+
+#[test]
+fn linked_window_keeps_the_original_sidebar_inventory() {
+    let Some(mut server) = Server::start() else {
+        return;
+    };
+    server.session("origin", "shared");
+    server.tmux(&[
+        "new-window",
+        "-d",
+        "-t",
+        "origin:",
+        "-n",
+        "origin-only",
+        "/bin/cat",
+        "-u",
+    ]);
+    checked(server.open());
+    let panes = server.tmux(&[
+        "list-panes",
+        "-t",
+        "origin:shared",
+        "-F",
+        "#{pane_id} #{@kovan-sidebar}",
+    ]);
+    let side = panes
+        .lines()
+        .find_map(|s| s.strip_suffix(" 1"))
+        .expect("sidebar pane");
+    server.wait_for_sidebar(side, "origin-only", "peer-only");
+
+    server.session("peer", "peer-only");
+    server.tmux(&["link-window", "-d", "-s", "origin:shared", "-t", "peer:"]);
+    let peer = server.tmux(&["list-windows", "-t", "peer", "-F", "#{window_name}"]);
+    assert!(peer.lines().any(|s| s == "shared") && peer.lines().any(|s| s == "peer-only"));
+    // Demand a fresh frame. The pre-link screen must not satisfy the assertion.
+    server.tmux(&[
+        "set-option",
+        "-p",
+        "-t",
+        "origin:origin-only",
+        "@kovan-name",
+        "OriginUpdated",
+    ]);
+    server.wait_for_sidebar(side, "OriginUpdated", "peer-only");
+}
+
+#[test]
+fn open_refuses_a_window_moved_after_inventory() {
+    let Some(mut server) = Server::start() else {
+        return;
+    };
+    server.session("origin", "stay");
+    let id = server.tmux(&[
+        "new-window",
+        "-P",
+        "-F",
+        "#{window_id}",
+        "-t",
+        "origin:",
+        "-n",
+        "transit",
+        "/bin/cat",
+        "-u",
+    ]);
+    server.session("peer", "other");
+    // The hook moves exactly the target after the caller inspected it.
+    server.tmux(&[
+        "set-hook",
+        "-t",
+        "origin",
+        "after-list-panes",
+        "move-window -d -s origin:transit -t peer:",
+    ]);
+    let result = server.open();
+    let moved = server.tmux(&[
+        "display-message",
+        "-p",
+        "-t",
+        "peer:transit",
+        "#{window_id}",
+    ]);
+    assert_eq!(moved, id, "the test did not trigger the intended move");
+    let panes = server.tmux(&[
+        "list-panes",
+        "-a",
+        "-F",
+        "#{session_name} #{window_name} #{?@kovan-sidebar,1,0}",
+    ]);
+    assert_eq!(panes.lines().count(), 3, "unexpected split:\n{panes}");
+    assert!(
+        panes.lines().all(|p| p.ends_with(" 0")),
+        "unexpected sidebar:\n{panes}"
+    );
+    assert!(!result.status.success(), "stale target reported success");
+}

@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Requires bash, jq, tmux and a built Kovan binary. Run from the project root.
+set -euo pipefail
+unset TMUX TMUX_PANE
+bin=${KOVAN_BIN:-./target/debug/kovan}
+name="kovan-smoke-$$-${RANDOM}-${RANDOM}"
+session="smoke-$$"
+trap 'echo "Smoke test failed at line $LINENO" >&2' ERR
+
+printf 'Ready\n' | "$bin" classify --agent codex --title 'Action Required' |
+    jq -e '.state == "blocked"' >/dev/null
+
+# Give the original pane a visible sentinel. Any stray typed text will echo.
+pane=$(tmux -L "$name" -f /dev/null new-session -d -P -F '#{pane_id}' \
+    -s "$session" -x 140 -y 35 'printf "original-pane\n"; exec /bin/cat')
+trap 'tmux -L "$name" kill-session -t "=$session"' EXIT
+
+contents() {
+    tmux -L "$name" capture-pane -p -t "$1"
+}
+
+wait_for_text() {
+    local attempt
+    for ((attempt = 0; attempt < 100; attempt++)); do
+        if [[ $(contents "$1") == *"$2"* ]]; then
+            return 0
+        fi
+        sleep 0.05
+    done
+    echo "Missing '$2' in test pane $1" >&2
+    contents "$1" >&2
+    return 1
+}
+
+wait_for_text "$pane" original-pane
+pid=$(tmux -L "$name" display-message -p -t "$pane" '#{pane_pid}')
+"$bin" -L "$name" list | jq -e --arg id "$pane" \
+    'length == 1 and .[0].id == $id and .[0].state == "unknown"' >/dev/null
+
+tmux -L "$name" set-option -p -t "$pane" @kovan-agent codex
+tmux -L "$name" set-option -p -t "$pane" @kovan-name 'Test agent'
+tmux -L "$name" select-pane -t "$pane" -T 'Action Required'
+assert_agent() {
+    "$bin" -L "$name" list | jq -e --arg id "$pane" '
+        length == 1 and (.[0] |
+            .id == $id and .name == "Test agent" and .agent == "codex"
+            and .state == "blocked" and .active == true)
+    ' >/dev/null
+}
+assert_agent
+
+sidebar_id() {
+    tmux -L "$name" list-panes -t "$session" -F '#{pane_id} #{@kovan-sidebar} #{pane_left}' |
+        awk '$2 == "1" && $3 == "0" { print $1 }'
+}
+tmux -L "$name" set-option -w -t "$session" remain-on-exit on
+"$bin" -L "$name" open
+side=$(sidebar_id)
+[[ -n $side && $side != "$pane" ]]
+wait_for_text "$side" 'Test agent'
+"$bin" -L "$name" open
+[[ $(sidebar_id) == "$side" ]]
+[[ $(tmux -L "$name" display-message -p -t "$pane" \
+    '#{window_panes} #{pane_active} #{pane_pid}') == "2 1 $pid" ]]
+assert_agent
+[[ $(contents "$pane") == original-pane ]]
+wait_for_text "$side" BLOCKED
+[[ $(tmux -L "$name" show-options -p -v -t "$side" remain-on-exit) == off ]]
+[[ $(tmux -L "$name" show-options -w -v -t "$session" remain-on-exit) == on ]]
+start=${EPOCHREALTIME:-}
+tmux -L "$name" select-pane -t "$pane" -T '⠋ running'
+wait_for_text "$side" WORKING
+if [[ -n $start ]]; then
+    awk -v start="$start" -v end="$EPOCHREALTIME" 'BEGIN {printf "Title to visible row (includes polling): %.1f ms\n", (end-start)*1000}'
+fi
+tmux -L "$name" select-pane -t "$pane" -T 'ambiguous'
+wait_for_text "$side" UNKNOWN
+[[ $(contents "$pane") == original-pane ]]
+echo 'PASS  classification, isolated tmux, sidebar transitions, idempotence, focus and original pane'

@@ -1,0 +1,212 @@
+//! A name-only fallback for Node launchers. This is a display hint, never
+//! proof of identity. Never read argv, environ, file descriptors or terminals.
+
+#[cfg(not(target_os = "linux"))]
+pub fn identify(_pane_pid: u32, _command: &str) -> Option<&'static str> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+pub fn identify(pane_pid: u32, command: &str) -> Option<&'static str> {
+    if pane_pid == 0 || !linux::node(command.rsplit('/').next()?) {
+        return None;
+    }
+    linux::lookup(pane_pid)
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::{fs, io::Read};
+
+    const MAX_TASKS: usize = 32;
+    const MAX_CHILDREN: usize = 32;
+    const MAX_BYTES: usize = 4096;
+
+    pub(super) fn node(name: &str) -> bool {
+        matches!(name, "node" | "nodejs")
+    }
+
+    fn agent(name: &str) -> Option<&'static str> {
+        // The kernel truncates comm to 15 bytes. Match only exact known
+        // names, never a broad prefix such as codex-* or claude-*.
+        match name {
+            "codex-x86_64-un" | "codex-aarch64-u" => Some("codex"),
+            "codex" | "codex-cli" | "claude" | "claude-code" => super::super::canonical_agent(name),
+            _ => None,
+        }
+    }
+
+    #[derive(Debug, Eq, PartialEq)]
+    struct Process {
+        pid: u32,
+        name: String,
+        parent: u32,
+        group: u32,
+        session: u32,
+        tty: i32,
+        foreground: u32,
+        started: u64,
+    }
+
+    fn read(path: String, budget: usize) -> Option<String> {
+        let mut data = String::new();
+        fs::File::open(path)
+            .ok()?
+            .take((budget + 1) as u64)
+            .read_to_string(&mut data)
+            .ok()?;
+        (data.len() <= budget).then_some(data)
+    }
+
+    fn process(pid: u32) -> Option<Process> {
+        parse(pid, &read(format!("/proc/{pid}/stat"), MAX_BYTES)?)
+    }
+
+    fn parse(pid: u32, stat: &str) -> Option<Process> {
+        // comm may contain spaces and parentheses. Fields 4–8 are job
+        // control metadata, and field 22 distinguishes reused process IDs.
+        let (number, rest) = stat.split_once(" (")?;
+        let (name, tail) = rest.rsplit_once(") ")?;
+        let mut fields = tail.split_ascii_whitespace();
+        if number.parse::<u32>().ok()? != pid || !matches!(fields.next()?, "R" | "S" | "D" | "I") {
+            return None;
+        }
+        let p = Process {
+            pid,
+            name: name.to_owned(),
+            parent: fields.next()?.parse().ok()?,
+            group: fields.next()?.parse().ok()?,
+            session: fields.next()?.parse().ok()?,
+            tty: fields.next()?.parse().ok()?,
+            foreground: fields.next()?.parse().ok()?,
+            started: fields.nth(13)?.parse().ok()?,
+        };
+        (p.tty != 0 && p.foreground > 0 && p.session > 0).then_some(p)
+    }
+
+    fn same_terminal(a: &Process, b: &Process) -> bool {
+        a.tty == b.tty && a.session == b.session && a.foreground == b.foreground
+    }
+
+    fn launcher(pane: &Process, leader: &Process) -> bool {
+        same_terminal(pane, leader)
+            && leader.pid == pane.foreground
+            && leader.group == pane.foreground
+            && (leader.pid == pane.pid || leader.parent == pane.pid)
+            && node(&leader.name)
+    }
+
+    // Linux tracks direct children per spawning thread. A missing file
+    // or exhausted budget makes the result inconclusive, never partial.
+    fn children(pid: u32) -> Option<Vec<u32>> {
+        let mut ids = Vec::new();
+        let mut remaining = MAX_BYTES;
+        let tasks = fs::read_dir(format!("/proc/{pid}/task")).ok()?;
+        for (i, entry) in tasks.enumerate() {
+            if i >= MAX_TASKS {
+                return None;
+            }
+            let tid: u32 = entry.ok()?.file_name().to_str()?.parse().ok()?;
+            let data = read(format!("/proc/{pid}/task/{tid}/children"), remaining)?;
+            remaining -= data.len();
+            for token in data.split_ascii_whitespace() {
+                if ids.len() >= MAX_CHILDREN {
+                    return None;
+                }
+                ids.push(token.parse().ok()?);
+            }
+        }
+        Some(ids)
+    }
+
+    fn candidate<'a>(leader: &Process, children: &'a [Process]) -> Option<&'a Process> {
+        let mut matched = None;
+        for child in children {
+            if child.parent != leader.pid {
+                return None;
+            }
+            if child.group != leader.group {
+                continue;
+            }
+            if !same_terminal(leader, child) || matched.is_some() {
+                return None;
+            }
+            matched = Some(child);
+        }
+        matched
+    }
+
+    pub(super) fn lookup(pid: u32) -> Option<&'static str> {
+        let pane = process(pid)?;
+        let leader = process(pane.foreground)?;
+        if !launcher(&pane, &leader) {
+            return None;
+        }
+        let ids = children(leader.pid)?;
+        let processes = ids
+            .iter()
+            .copied()
+            .map(process)
+            .collect::<Option<Vec<_>>>()?;
+        let child = candidate(&leader, &processes)?;
+        let kind = agent(&child.name)?;
+        if process(child.pid)? != *child || process(leader.pid)? != leader || process(pid)? != pane
+        {
+            return None;
+        }
+        Some(kind)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn row(pid: u32, name: &str, parent: u32, group: u32) -> Process {
+            let data = format!(
+                "{pid} ({name}) S {parent} {group} 10 34816 20 0 0 0 0 0 0 0 0 0 0 0 0 0 12345 0"
+            );
+            parse(pid, &data).unwrap()
+        }
+
+        #[test]
+        fn validates_foreground_and_process_names() {
+            let pane = row(10, "bash (x)", 1, 10);
+            assert_eq!(pane.started, 12345);
+            let leader = row(20, "node", 10, 20);
+            assert!(launcher(&pane, &leader));
+            assert!(launcher(&leader, &leader));
+            assert!(!launcher(&pane, &row(20, "node", 99, 20)));
+            assert!(!launcher(&pane, &row(20, "python", 10, 20)));
+            assert_eq!(agent("codex-aarch64-u"), Some("codex"));
+            assert_eq!(agent("codex-x86_64-un"), Some("codex"));
+            assert_eq!(agent("codex-cli"), Some("codex"));
+            assert_eq!(agent("claude-code"), Some("claude"));
+            assert_eq!(agent("codex-helper"), None);
+            assert_eq!(agent("node"), None);
+        }
+
+        #[test]
+        fn rejects_ambiguous_stale_and_background_children() {
+            let leader = row(20, "node", 10, 20);
+            let mut children = vec![row(21, "codex", 20, 21)];
+            assert!(candidate(&leader, &children).is_none());
+            children.push(row(22, "claude", 20, 20));
+            assert_eq!(candidate(&leader, &children).unwrap().pid, 22);
+            children[1].tty += 1;
+            assert!(candidate(&leader, &children).is_none());
+            children[1].tty -= 1;
+            children[0].group = 20;
+            assert!(candidate(&leader, &children).is_none());
+            assert!(candidate(&leader, &[row(22, "codex", 99, 20)]).is_none());
+        }
+
+        #[test]
+        fn rejects_missing_stat_and_dead_or_unattached_jobs() {
+            assert!(parse(1, "1 (node) S 2").is_none());
+            for fields in ["Z 1 2 3 45 2", "S 1 2 3 0 2", "S 1 2 3 45 -1"] {
+                let data = format!("2 (node) {fields} 0 0 0 0 0 0 0 0 0 0 0 0 0 9");
+                assert!(parse(2, &data).is_none());
+            }
+        }
+    }
+}

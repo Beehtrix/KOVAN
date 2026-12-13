@@ -1,0 +1,448 @@
+// SPDX-License-Identifier: Apache-2.0
+// Adapted from Herdr v0.9.5 src/detect/mod.rs (herdrdev/herdr).
+// Kovan changes: normalize names without inspecting processes, omit agents
+// without bundled screen rules, classify only the supplied tmux snapshot.
+
+pub mod launcher;
+mod manifest;
+
+pub fn canonical_agent(name: &str) -> Option<&'static str> {
+    let name = normalized_agent_lookup_name(name);
+    let name = path_basename(&name);
+    match name {
+        "pi" => Some("pi"),
+        "claude" | "claude-code" => Some("claude"),
+        "codex"
+        | "codex-cli"
+        | "codex-x86_64-unknown-linux-gnu"
+        | "codex-x86_64-unknown-linux-musl"
+        | "codex-aarch64-unknown-linux-gnu"
+        | "codex-aarch64-unknown-linux-musl"
+        | "codex-x86_64-apple-darwin"
+        | "codex-aarch64-apple-darwin" => Some("codex"),
+        "gemini" => Some("gemini"),
+        "cursor" | "cursor-agent" => Some("cursor"),
+        "devin" | "devin-cli" | "devin cli" => Some("devin"),
+        "agy" | "antigravity" | "antigravity-cli" => Some("agy"),
+        "cline" | ".cline" => Some("cline"),
+        "opencode" | "opencode2" | "open-code" => Some("opencode"),
+        "copilot" | "github-copilot" | "ghcs" => Some("copilot"),
+        "kimi" | "kimi-code" | "kimi code" => Some("kimi"),
+        "kiro" | "kiro-cli" => Some("kiro"),
+        "droid" => Some("droid"),
+        "amp" | "amp-local" => Some("amp"),
+        "grok" | "grok-build" => Some("grok"),
+        "hermes" | "hermes-agent" => Some("hermes"),
+        "kilo" | "kilo-code" | "kilo code" => Some("kilo"),
+        "qodercli" | "qoderclicn" | "qoder" | "qodercn" => Some("qodercli"),
+        "qwen" | "qwen-code" | "qwen code" => Some("qwen"),
+        "letta" | "letta-code" | "letta code" => Some("letta"),
+        "maki" => Some("maki"),
+        "muse" | "muse-code" | "muse-cli" => Some("muse"),
+        _ if is_muse_versioned_binary(name) => Some("muse"),
+        _ => None,
+    }
+}
+
+/// Muse's install-dir launcher script resolves the active release and execs
+/// `muse-bin-<version>` (e.g. `muse-bin-0.1.0-R708.1`), so the running
+/// process never carries a bare `muse`/`muse-bin` alias. Require a digit
+/// immediately after the `muse-bin-` prefix so unrelated binaries such as
+/// `muse-binary` or a bare `muse-bin` stay unmatched.
+/// Accepts path-qualified `argv0` values by checking only the basename, since
+/// the launcher may `exec` with an absolute install-dir path.
+fn is_muse_versioned_binary(name: &str) -> bool {
+    path_basename(name)
+        .strip_prefix("muse-bin-")
+        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+fn normalized_agent_lookup_name(name: &str) -> String {
+    let mut name = name.trim().to_lowercase();
+    for suffix in [".exe", ".cmd", ".bat", ".ps1", ".js"] {
+        if name.ends_with(suffix) {
+            name.truncate(name.len() - suffix.len());
+            break;
+        }
+    }
+    name
+}
+
+fn path_basename(path: &str) -> &str {
+    path.rsplit(['/', '\\'])
+        .find(|component| !component.is_empty())
+        .unwrap_or(path)
+}
+
+// Amp's legacy rule scans the entire transcript. A stale sentence about a
+// command must not outrank a busy title. Require a current prompt or controls.
+fn amp_approval_live(screen: &str) -> bool {
+    let mut tail = screen
+        .lines()
+        .rev()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let Some(last) = tail.next() else {
+        return false;
+    };
+    let line = last.to_ascii_lowercase();
+    matches!(
+        line.as_str(),
+        "run this command?" | "waiting for approval" | "confirm tool call" | "invoke tool"
+    ) || line.starts_with("allow editing file:")
+        || line.starts_with("allow creating file:")
+        || (line.contains("approve") && (line.contains("deny") || line.contains("allow all")))
+        || ((line.contains("esc to cancel")
+            || line.contains("deny")
+            || line.contains("enter to confirm"))
+            && tail.take(5).any(|s| {
+                let s = s.to_ascii_lowercase();
+                matches!(
+                    s.as_str(),
+                    "run this command?"
+                        | "waiting for approval"
+                        | "confirm tool call"
+                        | "invoke tool"
+                ) || s.starts_with("approve")
+                    || s.starts_with("allow editing file:")
+                    || s.starts_with("allow creating file:")
+            }))
+}
+
+/// Return state and a rule identifier, never the pane's text or title.
+pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
+    let Some(id) = canonical_agent(agent) else {
+        return ("unknown".into(), "unknown_agent".into());
+    };
+
+    // Region calculations count one byte per line separator.
+    let normalized;
+    let screen = if screen.contains('\r') {
+        normalized = screen.replace('\r', "");
+        &normalized
+    } else {
+        screen
+    };
+    let (state, rule) = manifest::evaluate(
+        id,
+        manifest::DetectionInput {
+            screen,
+            osc_title: title,
+            osc_progress: "",
+        },
+    );
+    // A title can lag a newly displayed approval dialog or transcript viewer.
+    if rule == "osc_title_working" && matches!(id, "claude" | "codex" | "qwen" | "hermes" | "amp") {
+        let (screen_state, screen_rule) = manifest::evaluate(
+            id,
+            manifest::DetectionInput {
+                screen,
+                osc_title: "",
+                osc_progress: "",
+            },
+        );
+        if screen_rule == "transcript_viewer"
+            || (screen_state == "blocked" && (id != "amp" || amp_approval_live(screen)))
+        {
+            return (screen_state.into(), screen_rule.into());
+        }
+    }
+    if id == "codex" {
+        // Only a fresh, empty composer with a recognized footer can refine
+        // the default fallback. A normal shell prompt or hostname is insufficient.
+        if state == "unknown"
+            && matches!(
+                rule,
+                "osc_title_idle" | "no_match" | "ambiguous_elapsed_summary"
+            )
+        {
+            // Modern Codex draws a rule beneath the composer and wraps its
+            // model/status lines in narrow panes. Match only the live footer.
+            let tail: Vec<_> = screen
+                .lines()
+                .rev()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .take(6)
+                .collect();
+            if let Some(pos) = tail
+                .iter()
+                .position(|l| matches!(*l, "›" | "› Ask Codex to do anything"))
+            {
+                if (3..=5).contains(&pos)
+                    && tail[pos - 1].starts_with("────")
+                    && tail[pos - 1].chars().all(|c| c == '─')
+                    && tail[pos - 2]
+                        .split_once('·')
+                        .is_some_and(|(name, context)| {
+                            !name.trim().is_empty() && !context.trim().is_empty()
+                        })
+                    && tail[0].contains("? for shortcuts")
+                    && !tail[..pos]
+                        .iter()
+                        .any(|s| s.contains("interrupt") || s.contains("queued"))
+                {
+                    if tail[0].contains("Goal achieved") {
+                        return ("done".into(), "codex_goal_achieved".into());
+                    }
+                    return ("idle".into(), "codex_footer_ready".into());
+                }
+            }
+            let mut lines = screen
+                .lines()
+                .rev()
+                .map(str::trim)
+                .filter(|line| !line.is_empty());
+            let footer = lines.next().unwrap_or_default();
+            let prompt = lines.next().unwrap_or_default();
+            if matches!(prompt, "›" | "› Ask Codex to do anything") {
+                if footer.split_once(" · ").is_some_and(|(name, progress)| {
+                    !name.trim().is_empty()
+                        && progress.split_whitespace().any(|part| {
+                            part.strip_suffix('%')
+                                .and_then(|v| v.parse::<u8>().ok())
+                                .is_some_and(|n| n <= 100)
+                        })
+                        && progress.contains(" left")
+                }) {
+                    return ("idle".into(), "codex_empty_composer".into());
+                }
+                if footer == "Goal achieved"
+                    || (footer.starts_with("Goal achieved (") && footer.ends_with(')'))
+                {
+                    return ("done".into(), "codex_goal_achieved".into());
+                }
+            }
+        }
+    }
+    (state.into(), rule.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::classify;
+
+    #[test]
+    fn screen_dialogs_and_transcripts_override_busy_titles() {
+        for (agent, screen, title, rule) in [
+            (
+                "claude",
+                "Enter to confirm · Esc to cancel",
+                "◐ Writing",
+                "live_blocked_form",
+            ),
+            (
+                "qwen",
+                "⠏ Waiting for user confirmation...",
+                "◐ qwen",
+                "waiting_for_confirmation",
+            ),
+            (
+                "hermes",
+                "1. Allow once\n2. Deny\nEnter to confirm",
+                "⏳ Hermes",
+                "dangerous_command_approval",
+            ),
+            ("amp", "Run this command?", "⠋ amp", "approval_footer"),
+            ("codex", "Allow command?", "⠋ kovan", "live_strong_blocker"),
+        ] {
+            for observed in ["", title] {
+                assert_eq!(
+                    classify(agent, screen, observed),
+                    ("blocked".into(), rule.into()),
+                    "{agent}"
+                );
+            }
+            assert_eq!(classify(agent, "writing", title).0, "working", "{agent}");
+        }
+        let transcript = "Showing detailed transcript · ctrl+o to toggle";
+        assert_eq!(classify("claude", transcript, "◐ Writing").0, "unknown");
+        for history in [
+            "Run this command?\nCompleted.\nNow running",
+            "I wrote Run this command? in the guide.",
+        ] {
+            assert_eq!(classify("amp", history, "⠋ amp").0, "working");
+        }
+    }
+
+    #[test]
+    fn codex_result_timers_leave_live_footer_in_control() {
+        for (footer, state) in [
+            ("Goal achieved (1m)", "done"),
+            ("gpt-example · 75% left", "idle"),
+            (
+                "──────────\nlocal · project\n· medium\n? for shortcuts",
+                "idle",
+            ),
+            (
+                "──────────\nlocal · project\n? for shortcuts · Goal achieved",
+                "done",
+            ),
+        ] {
+            for result in ["finished", "completed", "succeeded", "failed"] {
+                let screen = format!("• Build {result} (42s)\n\n›\n{footer}");
+                assert_eq!(classify("codex", &screen, "host").0, state, "{screen}");
+            }
+            let busy = format!("• Working (42s • esc to interrupt)\n›\n{footer}");
+            assert_eq!(classify("codex", &busy, "host").0, "working");
+        }
+    }
+
+    #[test]
+    fn cline_fallback_and_gemini_drafts_are_inconclusive() {
+        assert_eq!(
+            classify("cline", "Error: configuration unavailable", "host").0,
+            "unknown"
+        );
+        assert_eq!(
+            classify("cline", "Thinking... (esc to cancel)", "host").0,
+            "working"
+        );
+        for text in [
+            "❯ summarize yesterday’s meeting",
+            "❯ explain shallow copies",
+            "❯ explain deep copies",
+            "❯ allow more time",
+        ] {
+            assert_eq!(classify("gemini", text, "").0, "unknown", "{text}");
+        }
+        for text in [
+            "❯ Yes, allow once",
+            "❯ 1. Yes, allow once",
+            "Do you want to proceed?\n❯ Yes",
+        ] {
+            assert_eq!(classify("gemini", text, "").0, "blocked", "{text}");
+        }
+    }
+
+    #[test]
+    fn direct_codex_binaries_require_full_names() {
+        for name in [
+            "/opt/bin/codex",
+            "codex-cli",
+            "codex-x86_64-unknown-linux-gnu",
+            "codex-aarch64-unknown-linux-musl",
+            "codex-x86_64-apple-darwin",
+        ] {
+            assert_eq!(classify(name, "Allow command?", "").0, "blocked", "{name}");
+        }
+        for name in ["codex-helper", "codex-x86_64-un", "codex-aarch64-u"] {
+            assert_eq!(super::canonical_agent(name), None);
+        }
+    }
+
+    #[test]
+    fn codex_footer_without_a_model_prefix() {
+        let frame =
+            "› Ask Codex to do anything\n──────────\nlocal-model · project\n? for shortcuts";
+        assert_eq!(classify("codex", frame, "host").0, "idle");
+        assert_eq!(
+            classify("codex", &format!("{frame} · Goal achieved"), "host").0,
+            "done"
+        );
+        assert_eq!(classify("codex", "›\nsample · 72% left", "host").0, "idle");
+        assert_eq!(
+            classify("codex", "› draft\nsample · 72% left", "host").0,
+            "unknown"
+        );
+    }
+    #[test]
+    fn codex_wrapped_footers_require_a_clean_composer() {
+        let frame="› Ask Codex to do anything\n──────────────\nGPT-6 · project\n· medium\n? for shortcuts";
+        assert_eq!(classify("codex", frame, "host").0, "idle");
+        assert_eq!(
+            classify("codex", &format!("{frame} · Goal achieved (2m)"), "host").0,
+            "done"
+        );
+        assert_eq!(
+            classify(
+                "codex",
+                &frame.replace("› Ask Codex to do anything", "› unfinished text"),
+                "host"
+            )
+            .0,
+            "unknown"
+        );
+        assert_ne!(
+            classify(
+                "codex",
+                &format!("• Working (1m 4s • esc to interrupt)\n{frame}"),
+                "host"
+            )
+            .0,
+            "idle"
+        );
+    }
+    #[test]
+    fn no_fallback_to_idle_for_unrecognized_frames_or_generic_titles() {
+        for (agent, screen, title) in [
+            ("claude", "arbitrary output", ""),
+            ("codex", "arbitrary output", "host"),
+            ("codex", "", ""),
+            ("bash", "Allow command?", "Action Required"),
+        ] {
+            assert_eq!(classify(agent, screen, title).0, "unknown");
+        }
+    }
+
+    #[test]
+    fn codex_working_and_blocked_signals_outrank_title_idle() {
+        let screen = "• Working (1m 4s • esc to interrupt)\n› ";
+        assert_eq!(
+            classify("codex", screen, "host"),
+            ("working".into(), "screen_working_fallback".into())
+        );
+        assert_eq!(
+            classify("codex", screen, "Action Required"),
+            ("blocked".into(), "osc_title_blocked".into())
+        );
+        assert_eq!(classify("codex", "Allow command?", "").0, "blocked");
+    }
+
+    #[test]
+    fn codex_summaries_and_stale_titles() {
+        assert_eq!(
+            classify("codex", "• Build finished (42s)\n\n› ", "host").0,
+            "unknown"
+        );
+        assert_eq!(classify("codex", "Allow command?", "⠋ kovan").0, "blocked");
+        assert_eq!(
+            classify("codex", "›\ngpt-example · 75% left", "host").0,
+            "idle"
+        );
+        assert_eq!(
+            classify("codex", "› draft\ngpt-example · 75% left", "host").0,
+            "unknown"
+        );
+        assert_eq!(classify("codex", "›\nGoal achieved (1m)", "host").0, "done");
+    }
+
+    #[test]
+    fn transcript_is_not_a_live_prompt() {
+        let text = "Showing detailed transcript · ctrl+o to toggle";
+        assert_eq!(
+            classify("claude", text, "✳ waiting"),
+            ("unknown".into(), "transcript_viewer".into())
+        );
+    }
+
+    #[test]
+    fn claude_prompt_recognizes_crlf_and_aliases() {
+        let frame = "──────\r\n❯\r\n──────\r\n";
+        assert_eq!(
+            classify("/usr/bin/claude-code", frame, ""),
+            ("idle".into(), "live_prompt_box".into())
+        );
+        assert_eq!(classify("claude", frame, "◐ Writing").0, "working");
+        assert_eq!(
+            classify("claude", "Enter to confirm · Esc to cancel", "").0,
+            "blocked"
+        );
+    }
+
+    #[test]
+    fn gemini_confirmation_has_priority_over_working() {
+        let screen = "│ Allow execution\nEsc to cancel";
+        assert_eq!(classify("gemini", screen, "").0, "blocked");
+    }
+}

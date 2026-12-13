@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Run the real CLI from two different panes with no inherited live socket.
+set -euo pipefail
+unset TMUX TMUX_PANE
+dir=$(mktemp -d "${TMPDIR:-/tmp}/kv-state.XXXXXX")
+socket="$dir/session.sock"
+bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
+export HOME="$dir" SHELL=/bin/sh
+trap 'if [[ -S $socket ]]; then tmux -S "$socket" kill-session -t "=states"; fi' EXIT
+tmux -S "$socket" -f /dev/null new-session -d -s states -n first -x 128 -y 35 /bin/cat
+pane=$(tmux -S "$socket" new-window -d -n second -P -F '#{pane_id}' /bin/sh -c '
+    "$1" report claude blocked || exit 1
+    echo READY
+    while [ ! -f "$2/continue" ]; do sleep 0.1; done
+    "$1" report clear || exit 1
+    echo CLEARED
+    exec /bin/cat
+' kovan-report "$bin" "$dir")
+wait_line() {
+    for try in {1..80}; do
+        if tmux -S "$socket" capture-pane -pt "$pane" | grep -q "^$1$"; then return 0; fi
+        sleep 0.05
+    done
+    echo "Timed out waiting for $1" >&2
+    return 1
+}
+wait_line READY
+tmux -S "$socket" copy-mode -t "$pane"
+"$bin" -S "$socket" -t states list | jq -e --arg p "$pane" '
+    length==2 and any(.[]; .id==$p and .state=="blocked" and .agent=="claude" and .detail=="pane_report")
+' >/dev/null
+"$bin" -S "$socket" -t states next
+[[ $(tmux -S "$socket" display-message -pt states: '#{pane_id}') == "$pane" ]]
+tmux -S "$socket" send-keys -t "$pane" -X cancel
+touch "$dir/continue"
+wait_line CLEARED
+"$bin" -S "$socket" list | jq -e --arg p "$pane" 'any(.[]; .id==$p and .state=="unknown")' >/dev/null
+tmux -S "$socket" set-option -pt "$pane" @kovan-report '1000/claude/working'
+"$bin" -S "$socket" list | jq -e --arg p "$pane" 'any(.[]; .id==$p and .state=="unknown")' >/dev/null
+if "$bin" -S "$socket" report codex working 2>/dev/null; then exit 1; fi
+echo 'PASS  pane report, next-window focus, clearing, expiration and caller scope'

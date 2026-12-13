@@ -1,0 +1,18 @@
+KOVAN
+Copyright 2026 Ümit Kaçar
+
+KOVAN adapts the Rust screen detector, manifest evaluator and selected
+region tests from Herdr v0.9.5, by the Herdr contributors.
+https://github.com/herdrdev/herdr/tree/2ecf19a92fc3a7fff75b6ce3655ef04f4625ec01
+License: Apache License 2.0 (LICENSE). The 22 TOML manifests are unchanged.
+The Rust source uses local rules, lazy compilation, additional state checks
+and a conservative fallback. It does not use Herdr's remote update system.
+
+The bundled C source distribution is tmux 3.8a, copyright Various Authors.
+https://github.com/tmux/tmux/releases/tag/3.8a
+Source reference f07aba2f99e150d262f28844c2ccd6a8a34fb809.
+Archive SHA-256 fabf29af2d69e2760f3d07aed912f281907290a25ec4459e31e4b8cff154d0c9.
+See vendor/tmux/COPYING, the per-file notices and THIRD_PARTY.md.
+The upstream repositories' Git histories are not part of this distribution.
+
+Rust dependency licenses remain with their respective authors.

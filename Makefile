@@ -1,0 +1,43 @@
+.PHONY: all rust core test check-core integration demo check
+OUT := $(if $(CARGO_TARGET_DIR),$(abspath $(CARGO_TARGET_DIR)),$(CURDIR)/target)
+CORE := $(OUT)/core/tmux
+CORE_INPUTS := $(wildcard vendor/tmux/* vendor/tmux/compat/* vendor/tmux/etc/*)
+export PATH := $(OUT)/core:$(PATH)
+export CARGO_NET_OFFLINE := true
+
+all: rust
+core: $(CORE)
+
+$(CORE): scripts/build-core.sh $(CORE_INPUTS)
+	bash scripts/build-core.sh
+
+rust: core
+	cargo build --locked --offline --release
+
+test: core
+	cargo test --locked --offline
+	cargo build --locked --offline
+	$(MAKE) integration KOVAN_BIN="$(OUT)/debug/kovan"
+
+KOVAN_BIN ?= $(OUT)/debug/kovan
+
+integration: core
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/smoke.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/start.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/report.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/move-recovery.sh
+	KOVAN_BIN="$(KOVAN_BIN)" python3 tests/experience.py
+	KOVAN_BIN="$(KOVAN_BIN)" python3 tests/demo.py
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/desk.sh
+
+check-core: rust
+	cargo test --locked --offline
+	$(MAKE) integration KOVAN_BIN="$(OUT)/release/kovan"
+
+check: core
+	cargo fmt --all --check
+	cargo clippy --offline --locked --all-targets -- -D warnings
+	$(MAKE) check-core
+
+demo: rust
+	"$(OUT)/release/kovan" demo

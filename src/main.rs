@@ -1,0 +1,32 @@
+mod board;
+mod detect;
+mod extras;
+mod mux;
+mod rail;
+mod review;
+mod sample;
+mod sidebar;
+mod watch;
+mod zoom;
+fn main() {
+    if let Err(error) = mux::run() {
+        eprintln!("kovan: {error}");
+        std::process::exit(1);
+    }
+}
+
+/// Use the executable built from this checkout. Deliberately never look up
+/// a different client on PATH: old distro versions have a different protocol.
+fn core_path() -> &'static std::path::Path {
+    static CORE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    CORE.get_or_init(|| {
+        let path = std::env::current_exe().expect("cannot resolve KOVAN executable");
+        let dir = path.parent().expect("KOVAN path has no directory");
+        let direct = dir.join("core/tmux");
+        if direct.is_file() {
+            return direct;
+        }
+        dir.parent().unwrap_or(dir).join("core/tmux")
+    })
+    .as_path()
+}

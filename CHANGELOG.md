@@ -1,0 +1,17 @@
+# KOVAN changelog
+
+## 0.6.0-alpha.1
+
+- A persistent pane switcher keeps a real client on the right. It groups panes and lets you filter them by group, label or state while keeping the selected pane in view.
+- The tmux event watcher now honors cancellation when its renewal timer expires at the same moment. Closing the watcher stops it from starting another wait.
+
+- Build tmux 3.8a from the offline source snapshot and use that binary for all KOVAN operations.
+- Bind the sidebar to its original session and window, including when the window is linked.
+- Read repository-wide diffs, make whitespace visible and expand detector regression coverage.
+- Cache unchanged pane classifications and keep input responsive while scanning.
+
+## 0.5.0-alpha.1
+
+- Click a pane in Home or press Enter to attach and type in its terminal. Press `p` for a read-only preview. From the preview, **Open terminal** attaches and Esc returns to the list.
+- Home and the sidebar gained text-size controls for compatible GNOME Terminal sessions on X11, including a button to reset the font size.
+- Home can group panes by session and window using a local TOML file. Use `home --groups teams.toml --json` to inspect the grouped inventory without attaching or changing the tmux layout.

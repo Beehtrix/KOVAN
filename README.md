@@ -1,0 +1,319 @@
+<p align="center">
+  <img src="docs/kovan.svg" width="100%" alt="KOVAN — one terminal for your coding agents. Built on tmux and Herdr’s detection rules.">
+</p>
+
+<p align="center">
+  <strong>Spot the question. Jump to the pane. Review the change.</strong><br>
+  An open-source terminal workspace built on tmux and Rust.
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#take-a-tour">Demo</a> ·
+  <a href="#the-workspace">Workspace</a> ·
+  <a href="#keyboard-guide">Keys</a> ·
+  <a href="#how-it-works">Architecture</a> ·
+  <a href="#sources-and-credits">Sources &amp; credits</a>
+</p>
+
+---
+
+You have three agents in different windows. One needs approval, one is running tests and one just finished. **KOVAN** puts all three in a single sidebar, keeps unfinished decisions visible and takes you back to the right pane.
+
+**[tmux](https://github.com/tmux/tmux)** manages sessions and panes. KOVAN’s Rust engine adapts **[Herdr](https://github.com/herdrdev/herdr)** code to detect agent activity. Use your existing tmux server or start a separate workspace. The core runs locally without a model API, a Herdr server or a hosted KOVAN account.
+
+![KOVAN Home in GNOME Terminal. Two local workspaces, three example agents and a shell are visible together.](docs/home.png)
+
+*Home works with ordinary shells. This capture uses two isolated test sessions and sample agent states.*
+
+## Quick start
+
+Use a regular terminal outside tmux. You need **Rust 1.89+**, Cargo, Git, make, a C compiler, pkg-config, bison, and the libevent and ncurses development files. KOVAN builds its own tmux 3.8a client from the source snapshot in this repository.
+
+```sh
+git clone https://github.com/umitkacar/KOVAN.git
+cd KOVAN
+cargo fetch --locked
+make
+export PATH="$PWD/target/release:$PATH"
+kovan demo
+```
+
+The initial Cargo fetch prepares the Rust dependencies. You can skip it on a machine with a populated Cargo cache. Both the Make build and the demo run offline. Keep `target/core/tmux` next to the release directory when moving the build. To explore without compiling, download the [standalone HTML walkthrough](docs/index.html) and open it in a browser. [See a preview](docs/preview.png).
+
+| Where you are | Run | What happens |
+| --- | --- | --- |
+| In a regular shell | `kovan` | See local sessions, shell panes and agents in Home |
+| Inside tmux | `kovan open` | Add a sidebar to this window and keep your current focus |
+| Resuming a workspace | `kovan start` | Start or resume the main workspace directly |
+| Starting a project | `kovan start studio` | Create or return to a named workspace |
+| Checking activity | `kovan list` | Read the current session as JSON |
+| Looking for a decision | `kovan next` | Focus the next blocked pane, then a finished pane |
+| Organizing work | `kovan board` | Open the four-column task board |
+| Reading a change | `kovan review` | Review unstaged changes to tracked files |
+| Previewing a site | `kovan browse` | Open an optional WebKit companion on Linux |
+
+## Take a tour
+
+![The compact KOVAN sidebar in GNOME Terminal, with windows above a list of agents.](docs/compact.png)
+
+*The demo runs entirely on your machine. All three conversations are local examples.*
+
+1. Press **Enter** in a demo pane. Its example cycles through blocked, working, done and idle. No real agent is launched.
+2. Press **Tab** to select the sidebar, then **n** to see only the items that need you.
+3. Press **Esc**, type **/api** and press **Enter** to apply your search. Press **Enter** again to focus the matching pane.
+4. From a second shell, run `kovan -L kovan-demo -t demo board` to try the board against the same three examples.
+5. Press **q** inside an example to close the demo. In a sidebar, **q** closes just the sidebar. Press **Tab** in an example to reopen it.
+
+The examples use their own `kovan-demo` socket and `demo` session. Reserve that session for demonstrations.
+
+## The workspace
+
+### One window, two surfaces
+
+Use `kovan` to pick a terminal. The team list stays on the left while a **real tmux client** on the right accepts your typing. Click a different terminal in the rail to switch the existing client. The originating agent processes and pane IDs stay intact.
+
+- **F9** moves focus to the rail. Type **/** to search and **Enter** to switch. **F10** returns to the terminal.
+- **Ctrl-b d** detaches the right client. Press **q** in the rail to close the view. Use **Ctrl-b** with your own binding if you changed the prefix.
+- For a direct entry, run `kovan -L default -t studio desk`. Add `--groups teams.toml` to reuse a personal grouping.
+- The rail lists sessions from the selected server. A new private display server owns only the view. tmux clients on a shared source session can still see its window selection change.
+- The persistent view needs 60 columns. On smaller terminals, Home attaches directly. KOVAN-managed sessions already have their own sidebar.
+
+
+### Start with the terminal you know
+
+Run `kovan` outside tmux for **Home**. It reads the local `default` and `kovan` sockets without opening an agent, installing a hook or connecting to a remote host. To inspect a specific tmux server use `kovan -L NAME home` or `kovan -S SOCKET home`. The inventory refreshes every three seconds. Labels and process names appear immediately. Click a terminal row to open it for typing, or use **p** for a read-only preview. Start Home in a regular terminal when attaching, to avoid nesting clients.
+
+| Key | In Home |
+| --- | --- |
+| **0** · **1–9** | Show all sessions or choose a workspace |
+| **↑ ↓** · **j k** | Move the selection |
+| **/** · **n** | Search or toggle Needs You |
+| **Enter** · click a pane | Open the selected terminal for typing |
+| **p** · **Esc** | Preview without typing, then return to the list |
+| **o** or **Open terminal** | Attach to the selected terminal so you can type |
+| **w** · **d** | Start a local shell or try the offline demo |
+| **s** | Enter an SSH destination. Enter connects, Esc cancels |
+| **?** · **q** | Show help or exit |
+
+To skip Home, `kovan start` starts or resumes `main` on the `kovan` socket. A new managed server uses an empty tmux configuration. The managed session enables the mouse and applies KOVAN’s status bar. **Ctrl-b d** detaches. Run the same command to come back.
+
+Already have your own tmux layout? Use `kovan open` in any window where you want the sidebar. KOVAN leaves global options alone. All windows in the same session are searchable. Selecting a window affects other clients sharing that tmux session.
+
+Start your preferred agent normally. On Linux, KOVAN can also identify an agent under a Node launcher when the foreground process is unambiguous. Node-only agent CLIs without a distinct foreground child can appear as a shell. If a wrapper hides its process name, set a pane label and provider before launching it.
+
+```sh
+tmux set-option -p @kovan-name reviewer
+tmux set-option -p @kovan-agent codex
+```
+
+Remove these overrides when switching tools with `tmux set-option -pu @kovan-name` and `tmux set-option -pu @kovan-agent`.
+
+### Open a terminal for typing
+
+Click a pane or press **Enter** to attach to the real tmux session. From Home, **Ctrl-b d** detaches and returns to the picker. Selecting a window in a shared session can change what other attached clients see. If the pane is in copy mode, exit copy mode in the original window first.
+
+Press **p** to inspect a pane without attaching. The preview is read-only. **Open terminal**, **Enter** or **o** switches to the interactive terminal, while **Esc** goes back. Ordinary text typed into a preview is never forwarded.
+
+### Text size
+
+In GNOME Terminal, use **Ctrl + plus**, **Ctrl + minus** and **Ctrl + 0** to enlarge, shrink and reset text. The terminal menu offers the same controls. On compatible local GNOME Terminal X11 desktops, Home and the sidebar show **[−] 100% [+]** when there is enough width. The center button resets the font size. It does not display the current zoom percentage.
+
+The optional controls use the focused window’s GTK actions through `gdbus`, `xprop` and `xdotool`. Home and the sidebar also accept **+**, **-** and **=** outside text entry. No global profile settings change. On Wayland, over SSH or in another terminal, use that terminal’s own shortcuts. **Ctrl-b z** changes the size of a tmux pane, independently of text zoom.
+
+### Group a workspace
+
+Group existing windows without renaming, moving or restarting them. Store a local file such as `teams.toml` outside the project if it contains private names.
+
+```toml
+[[group]]
+name = "Interface"
+session = "studio"
+windows = ["design", "accessibility"]
+
+[[group]]
+name = "Other studio panes"
+session = "studio"
+```
+
+```sh
+kovan -L kovan home --groups teams.toml
+kovan -L kovan home --groups teams.toml --json
+```
+
+Groups match the exact session and window names in file order. Each pane appears once. A group with no window list takes the remaining panes of that session. Unmatched panes stay available under their original session. The JSON form returns a one-time inventory without attaching. Reopen Home to pick up file edits.
+
+### Plan work without losing the pane
+
+![KOVAN task board with checkout tests in Doing, a label decision in Review, and release notes in Done.](docs/board.png)
+
+Each card represents a live or retained tmux pane. Use the pane ID from `kovan list` in place of `%2`.
+
+```sh
+kovan task %2 "Review the checkout flow"
+kovan lane %2 review
+kovan board
+kovan board --print
+kovan lane %2 auto
+kovan task --clear %2
+```
+
+In the board, use **h j k l** or the **arrow keys** to move, **1–4** to assign a lane, **0** to restore automatic placement, and **Enter** to focus the pane. Press **q** to exit.
+
+Automatic placement sends working panes to **Doing**, blocked or down panes to **Review**, explicit completions to **Done**, and remaining panes to **Todo**. Manual placement changes the card’s lane without changing the agent’s state. Titles and overrides live in tmux pane options and disappear with the pane.
+
+### Review code and pull requests
+
+```sh
+kovan review
+kovan review --staged
+kovan review --prs --repo umitkacar/KOVAN
+kovan review --pr 1 --repo umitkacar/KOVAN
+```
+
+Use **n / p** to jump between files, **j / k** to scroll, **h / l** to pan and **?** for help. Piping the output gives plain text. Local review uses Git. The optional GitHub views use your configured [GitHub CLI](https://github.com/cli/cli) and are read-only. The PR list shows up to 50 open requests. Metadata and patches come from separate requests and can change while loading.
+
+### Preview a local app
+
+<details>
+<summary>Linux browser companion · screenshot and requirements</summary>
+
+![KOVAN WebKit browser showing its local welcome page and keyboard shortcuts.](docs/browser.png)
+
+```sh
+kovan browse
+kovan browse http://localhost:3000
+```
+
+This opens a separate GTK window with a temporary WebKit session. Use **Ctrl-L** for the address, **Ctrl-R** to reload and **Ctrl-Q** to quit. It accepts HTTPS and loopback HTTP navigation. Sites you open can make network requests.
+
+The optional browser needs a Linux graphical desktop and Python 3 with PyGObject, GTK 3 and WebKit2GTK 4.1. On Ubuntu the relevant packages are `python3-gi`, `gir1.2-gtk-3.0` and `gir1.2-webkit2-4.1`. The terminal itself has no GTK dependency.
+
+</details>
+
+### Resume a session over SSH
+
+```sh
+kovan remote --print build-box studio
+kovan remote build-box studio
+```
+
+The first command prints the planned command without connecting. The second uses [OpenSSH](https://github.com/openssh/openssh-portable) to run `kovan start studio` on the host you name. Configure your SSH alias and install KOVAN with its bundled client on the remote host first. The remote host owns that session. There is no cross-host dashboard.
+
+## Keyboard guide
+
+| Key | Sidebar action |
+| --- | --- |
+| **↑ ↓** or **j k** | Move the selection without moving terminal focus |
+| **Enter** or click | Focus the selected pane |
+| **/** | Search names, provider, status, pane ID or window |
+| **Enter** while searching | Apply the filter. Press again to focus |
+| **Esc** | Clear a filter, close help or leave the sidebar |
+| **n** | Toggle Needs You for blocked, down and unread items |
+| **a** | Cycle through visible attention items |
+| **?** | Show or hide help |
+| **r** | Refresh now |
+| **q** | Close the sidebar |
+
+## How it works
+
+| Layer | Responsibility | Implementation |
+| --- | --- | --- |
+| Terminal | Sessions, windows, PTYs, scrollback and focus | [tmux C core](vendor/tmux) |
+| Observation | Session inventory, screen snapshots and title-change notifications | [Rust transport](src/mux.rs) · [Event listener](src/watch.rs) |
+| Detection | Provider identification, rule selection and conservative fallback | [Detector](src/detect) · [22 manifests](src/detect/manifests) |
+| Coordination | Short-lived status reports and manual task ownership | [Lifecycle](src/mux/lifecycle.rs) · [Tasks](src/mux/tasks.rs) |
+| Interface | Sidebar, board, diff viewer and examples | [Sidebar](src/sidebar.rs) · [Board](src/board.rs) · [Review](src/review.rs) · [Demo](src/sample.rs) |
+
+The sidebar listens for tmux title changes and coalesces bursts. Periodic snapshots cover text-only activity and gaps when the event listener rearms. KOVAN reads visible screens for recognized agents. Pane labels and rule names appear in JSON, while raw titles and screen contents stay out of it.
+
+### Reading the badges
+
+| Badge | Meaning |
+| --- | --- |
+| **WORKING** | The agent reports activity or matches an activity rule |
+| **BLOCKED** | A prompt, approval or other request needs input |
+| **IDLE** | A ready signal matched. A generic Codex title alone is insufficient |
+| **DONE** | A completion report or an explicit completion footer matched |
+| **UNREAD** | This sidebar observed a background completion or a working-to-idle transition |
+| **DOWN** | tmux retained a pane whose process exited |
+| **SHELL** | No known agent was identified |
+| **UNKNOWN** | The state could not be established, including scrollback without a fresh report |
+
+Unread markers are local to a sidebar instance. Focus acknowledges a result. Reading the CLI list does not clear it. Removed panes disappear. A status is a navigation hint. It cannot prove a job succeeded or authorize input.
+
+### Lifecycle signals
+
+An integration running inside its own tmux pane can report status explicitly. KOVAN does not install global agent hooks.
+
+```sh
+kovan report claude working
+kovan report claude blocked
+kovan report claude done
+kovan report clear
+```
+
+Reports expire after 30 seconds. Renew a long-running signal or clear it when switching tools. A fresh report remains visible in copy mode. A retained dead pane always shows DOWN. Without a report the screen detector suspends classification in copy mode. Try an isolated screen classification with `printf 'Allow command?\n' | kovan classify --agent codex`.
+
+### Address a specific workspace
+
+```sh
+kovan -L kovan -t studio list
+kovan -L kovan -t studio next
+kovan -L kovan -t studio board
+```
+
+Use `-S /absolute/socket` for a custom socket and `-t SESSION` to select a session on a shared server.
+
+## Build both components
+
+The repository contains the tmux 3.8a **release source** and the release’s generated build files. The C build uses an isolated build folder and never downloads a tarball. Future changes to the C core can be made in `vendor/tmux`. Run `make core` to compile them. KOVAN uses its own `core/tmux` executable, resolved relative to the Rust binary. A system tmux executable is unnecessary. For existing sessions, use a compatible tmux 3.8a server.
+
+```sh
+# Prepare Rust dependencies once if they are missing.
+cargo fetch --locked
+# Everything below uses only local inputs.
+make
+make check
+./target/release/kovan demo
+```
+
+The test suite also requires Python 3, jq, Bash, Git, Clippy and rustfmt. `make check` runs formatting, Clippy with warnings treated as errors, Rust tests and isolated tmux scenarios. The optional `tests/compare.py` measures fresh CLI invocations on example screens and requires a separate Herdr CLI. It is not a live latency or accuracy test.
+
+**Platform status** · Linux with GNOME Terminal and tmux 3.8a has been exercised locally. macOS and iTerm2 verification is pending. There is no native Windows build. The WebKit companion is Linux-only.
+
+## Sources and credits
+
+KOVAN is an independent project by **Ümit Kaçar**. The repository includes the following upstream source code. KOVAN’s sidebar, task board, review tools and browser companion are original implementations.
+
+| Project | What KOVAN uses | Upstream terms |
+| --- | --- | --- |
+| [tmux / tmux](https://github.com/tmux/tmux/tree/f07aba2f99e150d262f28844c2ccd6a8a34fb809) | **Included source.** The 3.8a release snapshot under [vendor/tmux](vendor/tmux) supplies the terminal core. | [ISC and file-level notices](vendor/tmux/COPYING) |
+| [herdrdev / herdr](https://github.com/herdrdev/herdr/tree/2ecf19a92fc3a7fff75b6ce3655ef04f4625ec01) | **Adapted source.** Rust detection and manifest evaluation from v0.9.5, plus 22 unchanged TOML files. No separate Herdr server is required. | [Apache 2.0](https://github.com/herdrdev/herdr/blob/v0.9.5/LICENSE) |
+
+[NOTICE](NOTICE) records the source revisions and modifications. [Third-party inventory](THIRD_PARTY.md) covers the bundled C files, build helpers and their terms. The repository contains source snapshots without either upstream project's commit history.
+
+<details>
+<summary>Rust dependencies and supporting projects</summary>
+
+| Repository | Role |
+| --- | --- |
+| [crossterm-rs/crossterm](https://github.com/crossterm-rs/crossterm) | Terminal rendering, keyboard, mouse and resize events |
+| [unicode-rs/unicode-width](https://github.com/unicode-rs/unicode-width) | Display cell widths |
+| [rust-lang/regex](https://github.com/rust-lang/regex) | Detection patterns |
+| [serde-rs/serde](https://github.com/serde-rs/serde) · [serde-rs/json](https://github.com/serde-rs/json) | Structured data and JSON |
+| [toml-rs/toml](https://github.com/toml-rs/toml) | Manifest parsing |
+| [alexcrichton/wait-timeout](https://github.com/alexcrichton/wait-timeout) | Bounded child-process waits |
+| [git/git](https://github.com/git/git) · [cli/cli](https://github.com/cli/cli) | Local changes and GitHub pull requests |
+| [WebKit/WebKit](https://github.com/WebKit/WebKit) · [GTK](https://gitlab.gnome.org/GNOME/gtk) · [PyGObject](https://gitlab.gnome.org/GNOME/pygobject) | Optional Linux browser window |
+| [openssh/openssh-portable](https://github.com/openssh/openssh-portable) | User-initiated remote sessions |
+
+See [Cargo.toml](Cargo.toml) and [Cargo.lock](Cargo.lock) for the direct and transitive dependency versions. Each dependency retains its own license.
+
+</details>
+
+## Contributing
+
+[Open an issue](https://github.com/umitkacar/KOVAN/issues) with the KOVAN version, tmux version, operating system, terminal dimensions and a minimal reproduction. Remove credentials, private paths and conversation content from screenshots. For a change, include a focused test or describe the interactive check you performed.
+
+KOVAN’s original code is distributed under [Apache 2.0](LICENSE). Upstream notices continue to apply to included code. The project is independent of the upstream maintainers.

@@ -1,0 +1,1089 @@
+//! Compact, read-only session picker. No implicit connection, command or pane creation.
+pub(super) mod desk;
+use super::{valid_id, Mux, Pane};
+use crate::zoom;
+use crossterm::{
+    cursor::{Hide, MoveTo, Show},
+    event::{
+        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode as K, KeyEventKind,
+        KeyModifiers, MouseButton, MouseEventKind,
+    },
+    execute, queue,
+    style::{Color, Print, ResetColor, Stylize},
+    terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use std::{
+    env,
+    io::{self, IsTerminal, Write},
+    process::Command,
+    sync::mpsc,
+    time::Duration,
+};
+use unicode_width::UnicodeWidthChar;
+const NIGHT: u8 = 234;
+const SIDE: u8 = 235;
+const HOT: u8 = 237;
+const TEXT: u8 = 253;
+const DIM: u8 = 246;
+const HONEY: u8 = 222;
+const MINT: u8 = 115;
+const SKY: u8 = 111;
+
+struct Space {
+    session: String,
+    name: String,
+    sid: String,
+    socket: String,
+    mux: Mux,
+    panes: Vec<Pane>,
+    unavailable: bool,
+}
+type Snapshot = Vec<Space>;
+fn read(socket: &[String]) -> io::Result<Snapshot> {
+    let mut found = Vec::new();
+    let sockets = if socket.is_empty() {
+        vec![
+            vec!["-L".into(), "default".into()],
+            vec!["-L".into(), "kovan".into()],
+        ]
+    } else {
+        vec![socket.to_vec()]
+    };
+    for args in sockets {
+        let scan = Mux {
+            socket: args.clone(),
+            anchor: None,
+        };
+        let result = scan.query(&[
+            "-N",
+            "list-sessions",
+            "-F",
+            "#{session_id} #{s/[\x01-\x1f\x7f]/ /:session_name}",
+        ]);
+        let sessions = match result {
+            Ok(s) => s,
+            Err(e) if socket.is_empty() && e.kind() == io::ErrorKind::Other => continue,
+            Err(e) => return Err(e),
+        };
+        for line in sessions.lines() {
+            let Some((sid, name)) = line.split_once(' ') else {
+                continue;
+            };
+            if !valid_id(sid, '$') {
+                continue;
+            }
+            let mux = Mux {
+                socket: args.clone(),
+                anchor: Some(format!("{sid}:")),
+            };
+            let list = mux.list();
+            found.push(Space {
+                session: name.to_owned(),
+                name: name.to_owned(),
+                sid: sid.to_owned(),
+                socket: args[1].clone(),
+                mux,
+                unavailable: list.is_err(),
+                panes: list.unwrap_or_default(),
+            });
+        }
+    }
+    Ok(found)
+}
+
+fn pretty(p: &Pane) -> String {
+    if p.agent.is_none() || p.name.ends_with(&format!(" {}", p.id)) {
+        let raw = p
+            .window
+            .split_once(' ')
+            .map_or(p.window.as_str(), |(_, v)| v);
+        let label = raw
+            .split_once('-')
+            .filter(|(pre, _)| pre.starts_with('T') && pre[1..].parse::<u32>().is_ok())
+            .map_or(raw, |(_, s)| s);
+        if !label.trim().is_empty() {
+            return label.into();
+        }
+    }
+    p.name.clone()
+}
+fn badge(p: &Pane) -> (&str, u8) {
+    match p.state.as_str() {
+        "idle" => ("idle", MINT),
+        "working" => ("working", SKY),
+        "blocked" => ("blocked", 215),
+        "done" => ("done", 183),
+        "down" => ("down", 210),
+        _ if p.agent.is_none() => ("shell", DIM),
+        _ => ("unknown", DIM),
+    }
+}
+
+fn fit(text: &str, mut width: usize) -> String {
+    let mut result = String::new();
+    for c in text.chars() {
+        if c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}') {
+            continue;
+        }
+        let cells = c.width().unwrap_or(0);
+        if cells == 0 {
+            continue;
+        }
+        if cells > width {
+            break;
+        }
+        width -= cells;
+        result.push(c)
+    }
+    result.push_str(&" ".repeat(width));
+    result
+}
+struct Canvas {
+    bytes: Vec<u8>,
+    width: usize,
+    height: usize,
+}
+impl Canvas {
+    fn put(
+        &mut self,
+        (x, y): (usize, usize),
+        n: usize,
+        text: &str,
+        fg: u8,
+        bg: u8,
+        bold: bool,
+    ) -> io::Result<()> {
+        if x >= self.width || y >= self.height || n == 0 {
+            return Ok(());
+        }
+        let part = fit(text, n.min(self.width - x))
+            .with(Color::AnsiValue(fg))
+            .on(Color::AnsiValue(bg));
+        queue!(
+            self.bytes,
+            MoveTo(x as u16, y as u16),
+            Print(if bold { part.bold() } else { part })
+        )
+    }
+}
+#[derive(Default)]
+struct Home {
+    data: Snapshot,
+    group: Option<(String, String, String)>,
+    selected: usize,
+    offset: usize,
+    query: String,
+    editing: bool,
+    ssh: Option<String>,
+    preview: bool,
+    help: bool,
+    note: String,
+    active_only: bool,
+}
+impl Home {
+    fn filtered(&self) -> Vec<(usize, usize)> {
+        let mut rows = Vec::new();
+        let q = self.query.to_lowercase();
+        for (i, s) in self.data.iter().enumerate() {
+            if self.group.as_ref().is_some_and(|(sock, id, label)| {
+                sock != &s.socket || id != &s.sid || label != &s.name
+            }) {
+                continue;
+            }
+            for (j, p) in s.panes.iter().enumerate() {
+                if self.active_only && !matches!(p.state.as_str(), "blocked" | "done" | "down") {
+                    continue;
+                }
+                if !q.is_empty()
+                    && ![
+                        s.name.as_str(),
+                        &p.name,
+                        &p.window,
+                        &p.task,
+                        &p.state,
+                        p.agent.as_deref().unwrap_or(""),
+                    ]
+                    .iter()
+                    .any(|x| x.to_lowercase().contains(&q))
+                {
+                    continue;
+                }
+                rows.push((i, j));
+            }
+        }
+        rows
+    }
+    fn current(&self) -> Option<(&Space, &Pane)> {
+        let (i, j) = *self.filtered().get(self.selected)?;
+        Some((&self.data[i], &self.data[i].panes[j]))
+    }
+    fn replace(&mut self, data: Snapshot) {
+        let previous = self
+            .current()
+            .map(|(s, p)| (s.socket.clone(), s.sid.clone(), p.id.clone()));
+        self.data = data;
+        if self.group.as_ref().is_some_and(|(sock, id, label)| {
+            !self
+                .data
+                .iter()
+                .any(|s| &s.socket == sock && &s.sid == id && &s.name == label)
+        }) {
+            self.group = None
+        }
+        let rows = self.filtered();
+        let prior = previous.and_then(|(sock, sid, id)| {
+            rows.iter().position(|&(i, j)| {
+                let s = &self.data[i];
+                s.socket == sock && s.sid == sid && s.panes[j].id == id
+            })
+        });
+        if prior.is_none() {
+            self.preview = false;
+        }
+        self.selected = prior.unwrap_or(0);
+    }
+    fn choose(&mut self, index: usize) {
+        self.group = index
+            .checked_sub(1)
+            .and_then(|i| self.data.get(i))
+            .map(|s| (s.socket.clone(), s.sid.clone(), s.name.clone()));
+        self.selected = 0;
+        self.offset = 0;
+        self.preview = false;
+    }
+    fn rail(w: usize) -> usize {
+        if w >= 68 {
+            (w / 5).clamp(19, 26)
+        } else {
+            0
+        }
+    }
+    fn draw(&mut self) -> io::Result<Vec<u8>> {
+        let (w, h) = terminal::size()?;
+        let (w, h) = (w as usize, h as usize);
+        let mut c = Canvas {
+            bytes: Vec::new(),
+            width: w,
+            height: h,
+        };
+        if w < 40 || h < 9 {
+            queue!(c.bytes, terminal::Clear(terminal::ClearType::All))?;
+            c.put(
+                (0, 0),
+                w,
+                " KOVAN · enlarge window or q",
+                HONEY,
+                NIGHT,
+                true,
+            )?;
+            return Ok(c.bytes);
+        }
+        let r = Self::rail(w);
+        let x = r;
+        let width = w - x;
+        let rows = self.filtered();
+        let total: usize = self.data.iter().map(|s| s.panes.len()).sum();
+        let title = if self.preview {
+            "Preview   /   read only"
+        } else if self.active_only {
+            "Needs you"
+        } else {
+            "Terminals"
+        };
+        for y in 0..h {
+            c.put((0, y), w, "", TEXT, NIGHT, false)?;
+            if r > 0 {
+                c.put((0, y), r, "", TEXT, SIDE, false)?;
+            }
+        }
+        if r > 0 {
+            c.put((0, 0), r, "  ⬢  KOVAN", HONEY, SIDE, true)?;
+            c.put((0, 2), r, "  Workspaces", DIM, SIDE, true)?;
+            for j in 0..=self.data.len().min(h.saturating_sub(10)) {
+                let (num, label, count, chosen) = if j == 0 {
+                    (
+                        "0".to_owned(),
+                        "All".to_string(),
+                        total,
+                        self.group.is_none(),
+                    )
+                } else {
+                    let s = &self.data[j - 1];
+                    (
+                        j.to_string(),
+                        s.name.clone(),
+                        s.panes.len(),
+                        self.group.as_ref().is_some_and(|(a, b, label)| {
+                            *a == s.socket && *b == s.sid && *label == s.name
+                        }),
+                    )
+                };
+                let bg = if chosen { HOT } else { SIDE };
+                c.put(
+                    (0, j + 3),
+                    4,
+                    &format!(" {num}"),
+                    if chosen { HONEY } else { DIM },
+                    bg,
+                    false,
+                )?;
+                c.put((4, j + 3), r - 8, &label, TEXT, bg, chosen)?;
+                c.put(
+                    (r - 4, j + 3),
+                    4,
+                    &format!("{count:>3}"),
+                    if chosen { HONEY } else { DIM },
+                    bg,
+                    false,
+                )?;
+            }
+            for (i, (key, label)) in [
+                ("s", "Connect SSH"),
+                ("w", "New shell"),
+                ("d", "Local demo"),
+            ]
+            .iter()
+            .enumerate()
+            {
+                c.put((0, h - 5 + i), 4, &format!(" {key}"), HONEY, SIDE, true)?;
+                c.put((4, h - 5 + i), r - 4, label, TEXT, SIDE, false)?;
+            }
+            c.put((0, h - 1), r, "  ?  Shortcuts", DIM, SIDE, false)?;
+        }
+        let heading = if self.preview && width < 66 {
+            " Read only".to_string()
+        } else if r == 0 {
+            format!(" KOVAN  /  {title}")
+        } else {
+            format!("  {title}")
+        };
+        c.put((x, 0), width, &heading, TEXT, SIDE, true)?;
+        c.put(
+            (w - 10, 0),
+            10,
+            &format!("{:>3}/{:<3}", rows.len(), total),
+            DIM,
+            SIDE,
+            false,
+        )?;
+        if zoom_start(w).is_some() && zoom::available() {
+            c.put(
+                (w - 11 - zoom::WIDTH, 0),
+                zoom::WIDTH,
+                zoom::BUTTONS,
+                HONEY,
+                HOT,
+                true,
+            )?;
+        }
+        let height = h - 4;
+        self.selected = self.selected.min(rows.len().saturating_sub(1));
+        self.offset = self
+            .offset
+            .min(self.selected)
+            .max((self.selected + 1).saturating_sub(height))
+            .min(rows.len().saturating_sub(height));
+        if self.help {
+            for (j, line) in [
+                "KEYS",
+                "0–9     Filter by workspace",
+                "↑ ↓     Select a terminal",
+                "Enter   Open terminal to type",
+                "p       Read-only preview",
+                "n       Needs you",
+                "/       Search",
+                "s       Connect via SSH",
+                "+ - =   Text size / reset (GNOME X11)",
+                "w       Start or resume a shell",
+                "d       Local demo",
+                "Esc     Back",
+                "q       Quit",
+            ]
+            .iter()
+            .enumerate()
+            {
+                if j + 2 < h - 1 {
+                    c.put((x + 2, j + 2), width - 3, line, TEXT, NIGHT, false)?;
+                }
+            }
+        } else if self.preview {
+            if let Some((s, p)) = self.current() {
+                c.put((open_start(w), 1), OPEN.len(), OPEN, NIGHT, HONEY, true)?;
+                let content = s
+                    .mux
+                    .session_rows()
+                    .and_then(|raw| {
+                        let current = super::parse_inventory(&raw)?
+                            .into_iter()
+                            .find(|e| e.id == p.id && e.session == s.sid)
+                            .ok_or_else(|| io::Error::other("stale pane"))?;
+                        s.mux.query(&[
+                            "capture-pane",
+                            "-p",
+                            "-t",
+                            &format!("{}:{}.{}", current.session, current.window, current.id),
+                        ])
+                    })
+                    .unwrap_or_else(|_| "Pane unavailable".into());
+                c.put(
+                    (x + 2, 1),
+                    width.saturating_sub(OPEN.len() + 5),
+                    &format!("{}  /  {}   {}", s.name, pretty(p), p.id),
+                    HONEY,
+                    NIGHT,
+                    false,
+                )?;
+                let parts: Vec<_> = content.lines().rev().take(h - 4).collect();
+                for (j, l) in parts.into_iter().rev().enumerate() {
+                    c.put((x + 2, j + 2), width - 3, l, TEXT, NIGHT, false)?;
+                }
+            }
+        } else if rows.is_empty() {
+            let hints = if self.data.is_empty() {
+                [
+                    "Your workspace is ready.",
+                    "w   Open a shell",
+                    "s   Connect to an SSH host",
+                    "d   Try three offline examples",
+                ]
+            } else {
+                [
+                    "No matching panes.",
+                    "Esc   Clear filters",
+                    "0     All workspaces",
+                    "r     Refresh",
+                ]
+            };
+            for (i, line) in hints.iter().enumerate() {
+                c.put(
+                    (x + 3, 2 + i),
+                    width - 5,
+                    line,
+                    if i == 0 { HONEY } else { TEXT },
+                    NIGHT,
+                    i == 0,
+                )?;
+            }
+        } else {
+            let wide = width >= 72;
+            let off = if wide { 18 } else { 0 };
+            let label = width - off - 26;
+            c.put((x + 2, 2), label, "PANE", DIM, NIGHT, false)?;
+            if wide {
+                c.put((x + 2 + label, 2), off, "WORKSPACE", DIM, NIGHT, false)?;
+            }
+            c.put((w - 24, 2), 11, "PROCESS", DIM, NIGHT, false)?;
+            c.put((w - 13, 2), 13, "STATE", DIM, NIGHT, false)?;
+            for (j, &(i, pidx)) in rows.iter().skip(self.offset).take(height).enumerate() {
+                let s = &self.data[i];
+                let p = &s.panes[pidx];
+                let (state, tint) = badge(p);
+                let y = j + 3;
+                let selected = j + self.offset == self.selected;
+                let bg = if selected { HOT } else { NIGHT };
+                c.put((x, y), 2, if selected { "▸" } else { " " }, HONEY, bg, true)?;
+                c.put(
+                    (x + 2, y),
+                    label,
+                    &pretty(p),
+                    if selected { HONEY } else { TEXT },
+                    bg,
+                    selected,
+                )?;
+                if wide {
+                    c.put((x + 2 + label, y), off, &s.name, DIM, bg, false)?;
+                }
+                c.put(
+                    (w - 24, y),
+                    11,
+                    p.agent
+                        .as_deref()
+                        .unwrap_or_else(|| p.name.split_whitespace().next().unwrap_or("shell")),
+                    DIM,
+                    bg,
+                    false,
+                )?;
+                c.put((w - 13, y), 13, &format!("● {state}"), tint, bg, false)?;
+            }
+        }
+        let footer = if let Some(host) = &self.ssh {
+            format!("  SSH  {}▏   Enter connect · Esc cancel", host)
+        } else if self.preview && !self.editing {
+            "  Enter Open to type    Esc Back".to_string()
+        } else if self.editing || !self.query.is_empty() {
+            format!(
+                "  / {}   Enter {}    Esc clear",
+                self.query,
+                if self.editing { "Apply" } else { "Open" }
+            )
+        } else if !self.note.is_empty() {
+            format!("  {}", self.note)
+        } else {
+            "  Click / Enter to type    p Preview   / Find   n Needs you   q Quit".into()
+        };
+        c.put((x, h - 1), width, &footer, HONEY, SIDE, false)?;
+        Ok(c.bytes)
+    }
+}
+
+struct Reset;
+impl Drop for Reset {
+    fn drop(&mut self) {
+        let _ = execute!(
+            io::stdout(),
+            DisableMouseCapture,
+            ResetColor,
+            Show,
+            LeaveAlternateScreen
+        );
+        let _ = terminal::disable_raw_mode();
+    }
+}
+enum Open {
+    Quit,
+    Shell,
+    Demo,
+    Remote(String),
+    Attach(Mux, String, String),
+}
+fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open> {
+    terminal::enable_raw_mode()?;
+    let _reset = Reset;
+    let mut out = io::stdout();
+    execute!(out, EnterAlternateScreen, EnableMouseCapture, Hide)?;
+    let mut home = Home::default();
+    let (tx, rx) = mpsc::sync_channel(1);
+    let (wake, requests) = mpsc::sync_channel(1);
+    std::thread::spawn(move || loop {
+        if tx.send(read(&socket).map(|v| groups.arrange(v))).is_err() {
+            break;
+        }
+        if matches!(
+            requests.recv_timeout(Duration::from_secs(3)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ) {
+            break;
+        }
+    });
+    let mut old = Vec::new();
+    let mut dirty = true;
+    let mut message = failure;
+    loop {
+        if let Ok(result) = rx.try_recv() {
+            match result {
+                Ok(snapshot) => {
+                    home.note = if snapshot.iter().any(|s| s.unavailable) {
+                        "A workspace could not be read. r retries.".into()
+                    } else {
+                        String::new()
+                    };
+                    home.replace(snapshot);
+                }
+                Err(err) => {
+                    home.replace(vec![]);
+                    home.note = err.to_string();
+                }
+            }
+            dirty = true;
+        }
+        if dirty {
+            if !message.is_empty() {
+                home.note = message.to_string();
+            }
+            let frame = home.draw()?;
+            if frame != old {
+                out.write_all(&frame)?;
+                out.flush()?;
+                old = frame;
+            }
+            dirty = false;
+        }
+        if !event::poll(Duration::from_millis(50))? {
+            continue;
+        }
+        dirty = true;
+        let (width, height) = terminal::size()?;
+        let page = usize::from(height).saturating_sub(4);
+        let last = home.filtered().len().saturating_sub(1);
+        let mut rail_action = None;
+        let input = event::read()?;
+        if !message.is_empty()
+            && matches!(
+                input,
+                Event::Key(_)
+                    | Event::Mouse(event::MouseEvent {
+                        kind: MouseEventKind::Down(_),
+                        ..
+                    })
+            )
+        {
+            home.note.clear();
+            message = "";
+        }
+        if width < 40 || height < 9 {
+            if let Event::Key(k) = input {
+                if k.code == K::Char('q')
+                    || (k.code == K::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL))
+                {
+                    return Ok(Open::Quit);
+                }
+                if let K::Char(ch @ ('-' | '=')) = k.code {
+                    if let Some(action) = zoom::shortcut(ch) {
+                        let _ = zoom::apply(action);
+                    }
+                }
+            }
+            continue;
+        }
+        if !home.help && !home.editing && home.ssh.is_none() && zoom::available() {
+            let width = usize::from(width);
+            let action = match input {
+                Event::Mouse(m)
+                    if m.kind == MouseEventKind::Down(MouseButton::Left)
+                        && m.row == 0
+                        && height >= 9
+                        && zoom_start(width).is_some() =>
+                {
+                    (m.column as usize)
+                        .checked_sub(width - 11 - zoom::WIDTH)
+                        .and_then(zoom::button)
+                }
+                Event::Key(k) if k.kind == KeyEventKind::Press => {
+                    if let K::Char(c) = k.code {
+                        zoom::shortcut(c)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            if let Some(change) = action {
+                home.note = if zoom::apply(change).is_err() {
+                    zoom::HINT.into()
+                } else {
+                    String::new()
+                };
+                continue;
+            }
+        }
+        let code = match input {
+            Event::Resize(..) => {
+                old.clear();
+                continue;
+            }
+            Event::Key(k) if k.kind == KeyEventKind::Press => {
+                if k.code == K::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
+                    return Ok(Open::Quit);
+                }
+                k.code
+            }
+            Event::Mouse(m) if !home.help && !home.editing && home.ssh.is_none() => {
+                let y = m.row as usize;
+                let h = usize::from(height);
+                match m.kind {
+                    MouseEventKind::Down(MouseButton::Left)
+                        if home.preview
+                            && y == 1
+                            && (open_start(width as usize)
+                                ..open_start(width as usize) + OPEN.len())
+                                .contains(&(m.column as usize)) =>
+                    {
+                        K::Char('o')
+                    }
+                    MouseEventKind::ScrollUp => K::Up,
+                    MouseEventKind::ScrollDown => K::Down,
+                    MouseEventKind::Down(MouseButton::Left)
+                        if h >= 9 && usize::from(m.column) < Home::rail(width as usize) =>
+                    {
+                        if (3..=home.data.len().min(h.saturating_sub(10)) + 3).contains(&y) {
+                            home.choose(y - 3);
+                            continue;
+                        }
+                        if (h - 5..h - 2).contains(&y) {
+                            rail_action = Some(['s', 'w', 'd'][y - (h - 5)]);
+                        }
+                        if y == h - 1 {
+                            rail_action = Some('?');
+                        }
+                        if let Some(key) = rail_action {
+                            K::Char(key)
+                        } else {
+                            continue;
+                        }
+                    }
+                    MouseEventKind::Down(MouseButton::Left)
+                        if !home.preview
+                            && y >= 3
+                            && y < 3 + page
+                            && home.offset + y - 3 < home.filtered().len() =>
+                    {
+                        home.selected = home.offset + y - 3;
+                        K::Enter
+                    }
+                    _ => continue,
+                }
+            }
+            _ => continue,
+        };
+        if let Some(host) = &mut home.ssh {
+            match code {
+                K::Esc => home.ssh = None,
+                K::Enter if !host.is_empty() => return Ok(Open::Remote(host.clone())),
+                K::Char(c)
+                    if host.len() < 254 && (c.is_ascii_alphanumeric() || "._-@".contains(c)) =>
+                {
+                    host.push(c)
+                }
+                K::Backspace => {
+                    host.pop();
+                }
+                _ => {}
+            }
+            continue;
+        }
+        if home.editing {
+            match code {
+                K::Esc => {
+                    home.editing = false;
+                    home.query.clear();
+                }
+                K::Enter => home.editing = false,
+                K::Char(c) if !c.is_control() && home.query.len() < 100 => home.query.push(c),
+                K::Backspace => {
+                    home.query.pop();
+                }
+                _ => {}
+            }
+            home.selected = 0;
+            continue;
+        }
+        if home.help {
+            home.help = false;
+            continue;
+        }
+        // A preview is a passive surface. Ordinary text must never invoke
+        // shell, SSH, demo or quit actions, or reach the pane.
+        if home.preview
+            && !matches!(
+                code,
+                K::Enter
+                    | K::Esc
+                    | K::Char('o')
+                    | K::Char('p')
+                    | K::Up
+                    | K::Down
+                    | K::PageUp
+                    | K::PageDown
+            )
+        {
+            continue;
+        }
+        match code {
+            K::Char('q') => return Ok(Open::Quit),
+            K::Char('w') => return Ok(Open::Shell),
+            K::Char('d') => return Ok(Open::Demo),
+            K::Char('s') => home.ssh = Some(String::new()),
+            K::Char('?') => home.help = true,
+            K::Char('o') | K::Enter => {
+                if let Some((s, p)) = home.current() {
+                    return Ok(Open::Attach(s.mux.clone(), s.sid.clone(), p.id.clone()));
+                }
+            }
+            K::Char('r') => {
+                let _ = wake.try_send(());
+            }
+            K::Char('p') if !home.filtered().is_empty() => home.preview = !home.preview,
+            K::Char('n') => {
+                home.active_only = !home.active_only;
+                home.preview = false;
+                home.selected = 0;
+            }
+            K::Char('/') => {
+                home.preview = false;
+                home.editing = true;
+            }
+            K::Esc if home.preview => home.preview = false,
+            K::Esc => {
+                home.query.clear();
+                home.active_only = false;
+                home.choose(0);
+            }
+            K::Char(c) if c.is_ascii_digit() => home.choose((c as u8 - b'0') as usize),
+            K::Up | K::Char('k') => home.selected = home.selected.saturating_sub(1),
+            K::Down | K::Char('j') => home.selected = (home.selected + 1).min(last),
+            K::PageDown => home.selected = (home.selected + page).min(last),
+            K::PageUp => home.selected = home.selected.saturating_sub(page),
+            K::Home => home.selected = 0,
+            K::End => home.selected = last,
+            _ => {}
+        }
+    }
+}
+
+pub(super) fn open(mux: Mux) -> io::Result<()> {
+    run(mux, Groups::default(), None)
+}
+fn run(mux: Mux, groups: Groups, file: Option<&str>) -> io::Result<()> {
+    if !io::stdout().is_terminal() || !io::stdin().is_terminal() {
+        return Err(io::Error::other(
+            "home requires a terminal; use list for JSON",
+        ));
+    }
+    let mut failure = String::new();
+    loop {
+        let selection = picker(mux.socket.clone(), groups.clone(), &failure)?;
+        if env::var_os("TMUX").is_some() && !matches!(selection, Open::Quit) {
+            failure = "Use a regular terminal to attach. You are already inside tmux.".into();
+            continue;
+        }
+        let local = Mux {
+            anchor: None,
+            socket: mux.socket.clone(),
+        };
+        let outcome = match selection {
+            Open::Quit => return Ok(()),
+            Open::Demo => local.start("demo", false, true),
+            Open::Shell => local.start("main", false, false),
+            Open::Remote(host) => crate::extras::remote(&host, "main", false),
+            Open::Attach(target, sid, id) => {
+                if crossterm::terminal::size()?.0 < 60
+                    || target
+                        .socket
+                        .last()
+                        .is_some_and(|s| s == "kovan" || s == "kovan-demo")
+                {
+                    attach(&target, &sid, &id)
+                } else {
+                    desk::launch(&target, &sid, &id, file)
+                }
+            }
+        };
+        failure = outcome.err().map(|e| e.to_string()).unwrap_or_default();
+    }
+}
+
+fn attach(target: &Mux, sid: &str, id: &str) -> io::Result<()> {
+    // Resolve membership immediately before launch. A single full target
+    // prevents another client's intervening focus change redirecting input.
+    let raw = target.session_rows()?;
+    let pane = super::parse_inventory(&raw)?
+        .into_iter()
+        .find(|row| row.session == sid && row.id == id)
+        .ok_or_else(|| io::Error::other("Pane moved or closed. Select it again."))?;
+    if pane.dead {
+        return Err(io::Error::other("Process exited. Choose a live pane."));
+    }
+    if pane.in_mode {
+        return Err(io::Error::other(
+            "Pane in copy mode. Exit copy mode in its terminal first.",
+        ));
+    }
+    let dest = format!("{}:{}.{}", pane.session, pane.window, pane.id);
+    let result = Command::new(crate::core_path())
+        .args(&target.socket)
+        .args(["attach-session", "-E", "-t", &dest])
+        .status()?;
+    if result.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(
+            "Could not attach. Check the selected session.",
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn space(socket: &str, sid: &str, name: &str) -> Space {
+        let pane = Pane {
+            id: "%1".into(),
+            window: "0 project".into(),
+            name: "claude %1".into(),
+            state: "idle".into(),
+            detail: String::new(),
+            active: true,
+            agent: Some("claude".into()),
+            task: "Review changes".into(),
+            lane: String::new(),
+        };
+        Space {
+            session: name.into(),
+            socket: socket.into(),
+            sid: sid.into(),
+            name: name.into(),
+            panes: vec![pane],
+            unavailable: false,
+            mux: Mux {
+                socket: vec!["-L".into(), socket.into()],
+                anchor: Some(format!("{sid}:")),
+            },
+        }
+    }
+
+    #[test]
+    fn selection_uses_server_session_and_pane_together() {
+        let mut view = Home::default();
+        view.replace(vec![
+            space("default", "$0", "first"),
+            space("kovan", "$0", "second"),
+        ]);
+        view.selected = 1;
+        view.preview = true;
+        view.replace(vec![
+            space("kovan", "$0", "second"),
+            space("default", "$0", "first"),
+        ]);
+        assert_eq!(view.current().unwrap().0.name, "second");
+        assert!(view.preview);
+        view.replace(vec![space("default", "$0", "first")]);
+        assert!(!view.preview);
+        view.choose(1);
+        view.replace(vec![]);
+        assert!(view.group.is_none());
+        assert!(view.current().is_none());
+    }
+
+    #[test]
+    fn zoom_targets_fit_between_header_and_count() {
+        for w in 40..=200 {
+            let width = w - Home::rail(w);
+            if let Some(left) = zoom_start(w) {
+                let title = if width < 66 {
+                    " Read only"
+                } else {
+                    "  Preview   /   read only"
+                };
+                assert!(left >= Home::rail(w) + title.len());
+                assert!(left + zoom::WIDTH <= w - 10);
+            }
+            assert!(open_start(w) >= Home::rail(w) + 10);
+        }
+    }
+
+    #[test]
+    fn filter_includes_shells_unless_attention_requested() {
+        let mut view = Home::default();
+        let mut data = space("default", "$1", "local");
+        data.panes[0].agent = None;
+        data.panes[0].state = "unknown".into();
+        data.panes[0].name = "bash %1".into();
+        view.replace(vec![data]);
+        assert_eq!(badge(view.current().unwrap().1).0, "shell");
+        view.query = "review".into();
+        assert_eq!(view.filtered().len(), 1);
+        view.active_only = true;
+        assert!(view.filtered().is_empty());
+        view.data[0].panes[0].state = "blocked".into();
+        assert_eq!(view.filtered().len(), 1);
+        assert_eq!(fit("a\x1b\n北x", 3), "a北");
+    }
+}
+#[derive(Default, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Groups {
+    group: Vec<Group>,
+}
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Group {
+    name: String,
+    session: String,
+    #[serde(default)]
+    windows: Vec<String>,
+}
+impl Groups {
+    fn load(path: &str) -> io::Result<Self> {
+        let text = std::fs::read_to_string(path)?;
+        if text.len() > 256 * 1024 {
+            return Err(io::Error::other("workspace file is too large"));
+        }
+        let config: Self = toml::from_str(&text).map_err(|_| {
+            io::Error::other("expected [[group]] entries with name, session and optional windows")
+        })?;
+        let mut names = std::collections::HashSet::new();
+        for g in &config.group {
+            if g.name.trim().is_empty()
+                || g.session.is_empty()
+                || g.name.chars().any(char::is_control)
+                || !names.insert(&g.name)
+            {
+                return Err(io::Error::other(
+                    "use a distinct, non-empty name for each group",
+                ));
+            }
+        }
+        Ok(config)
+    }
+    fn arrange(&self, mut spaces: Snapshot) -> Snapshot {
+        if self.group.is_empty() {
+            return spaces;
+        }
+        let mut groups = Vec::new();
+        for g in &self.group {
+            for s in &mut spaces {
+                if s.session != g.session {
+                    continue;
+                }
+                let mut members = Vec::new();
+                let mut rest = Vec::new();
+                for pane in s.panes.drain(..) {
+                    let name = pane
+                        .window
+                        .split_once(' ')
+                        .map_or(pane.window.as_str(), |(_, v)| v);
+                    if g.windows.is_empty() || g.windows.iter().any(|w| w == name) {
+                        members.push(pane)
+                    } else {
+                        rest.push(pane)
+                    }
+                }
+                s.panes = rest;
+                if members.is_empty() {
+                    continue;
+                }
+                if !g.windows.is_empty() {
+                    members.sort_by_key(|p| {
+                        g.windows
+                            .iter()
+                            .position(|w| p.window.split_once(' ').is_some_and(|(_, n)| n == w))
+                    })
+                }
+                groups.push(Space {
+                    name: g.name.clone(),
+                    session: s.session.clone(),
+                    sid: s.sid.clone(),
+                    socket: s.socket.clone(),
+                    mux: s.mux.clone(),
+                    panes: members,
+                    unavailable: s.unavailable,
+                });
+            }
+        }
+        groups.extend(
+            spaces
+                .into_iter()
+                .filter(|s| s.unavailable || !s.panes.is_empty()),
+        );
+        groups
+    }
+}
+
+pub(super) fn grouped(mux: Mux, path: &str, json: bool) -> io::Result<()> {
+    let groups = Groups::load(path)?;
+    if json {
+        let ordered = groups.arrange(read(&mux.socket)?);
+        let rows:Vec<_>=ordered.iter().map(|s|serde_json::json!({"group":s.name,"session":s.session,"panes":s.panes,"unavailable":s.unavailable})).collect();
+        println!("{}", serde_json::to_string(&rows)?);
+        return Ok(());
+    }
+    run(mux, groups, Some(path))
+}
+
+fn zoom_start(width: usize) -> Option<usize> {
+    (width - Home::rail(width) >= 47).then(|| width - 11 - zoom::WIDTH)
+}
+const OPEN: &str = " [ Open terminal ] ";
+fn open_start(cols: usize) -> usize {
+    cols.saturating_sub(OPEN.len() + 1)
+}

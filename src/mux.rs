@@ -1,0 +1,807 @@
+//! Keep tmux in charge of sessions and panes. Never send input to a target.
+mod cache;
+mod home;
+mod lifecycle;
+mod tasks;
+use crate::{
+    detect,
+    sidebar::{self, Row},
+};
+use serde::Serialize;
+use std::{
+    env,
+    io::{self, Read},
+    process::{Command, Stdio},
+    thread,
+    time::Duration,
+};
+use wait_timeout::ChildExt;
+
+const HELP: &str = "Kovan • a local agent sidebar for tmux
+  kovan                                Home outside tmux, sidebar inside tmux
+  kovan desk [--groups FILE]           Keep a left rail beside a live tmux client
+  kovan home [--groups FILE]           Local workspaces, previews and SSH
+  kovan demo [--detach]                Three offline interactive examples
+  kovan report AGENT STATE             Publish a pane-local status for 30 seconds
+  kovan report clear                   Clear the current pane's report
+  kovan start [--detach] [NAME]        Launch an isolated session (default: main)
+  kovan [-L NAME | -S SOCKET] [-t SESSION] next     Focus the next blocked or done pane
+  kovan [-L NAME | -S SOCKET] [-t SESSION] open       Open once, on the left of this window
+  kovan [-L NAME | -S SOCKET] [-t SESSION] list       Print this session's non-sidebar panes as JSON
+  kovan classify --agent NAME [--title TITLE]   Read a visible screen from stdin
+  kovan board [--print]                Task board for panes in this session
+  kovan task %ID TITLE                 Assign a local task title to a pane
+  kovan task --clear %ID               Remove a task title
+  kovan lane %ID LANE                  todo, doing, review, done or auto
+  kovan review [--staged|--pr N|--prs] Read local or GitHub changes
+  kovan browse [URL]                   Optional Linux WebKit window
+  kovan remote [--print] HOST [NAME]   Start or resume KOVAN over SSH
+  kovan --version
+Inside tmux, select the sidebar and use / search, a attention, Enter focus, ? help, q quit.
+Set pane options @kovan-agent and @kovan-name for wrappers and custom labels.";
+
+#[derive(Serialize)]
+struct Pane {
+    id: String,
+    name: String,
+    window: String,
+    agent: Option<String>,
+    state: String,
+    detail: String,
+    active: bool,
+    task: String,
+    lane: String,
+}
+
+fn sidebar_width(total: u16) -> u16 {
+    ((total as u32 * 2 / 5) as u16)
+        .clamp(12, 26)
+        .min(total.saturating_sub(3).max(1))
+}
+
+fn valid_id(value: &str, prefix: char) -> bool {
+    value.starts_with(prefix) && value.len() > 1 && value[1..].bytes().all(|b| b.is_ascii_digit())
+}
+
+#[derive(Clone)]
+struct Mux {
+    socket: Vec<String>,
+    anchor: Option<String>,
+}
+
+impl Mux {
+    fn query(&self, args: &[&str]) -> io::Result<String> {
+        if !crate::core_path().is_file() {
+            return Err(io::Error::other("missing KOVAN tmux core; run make core"));
+        }
+        let mut command = Command::new(crate::core_path());
+        command.args(&self.socket).args(args);
+        // A detached client with a named socket must not inherit another pane.
+        if !self.socket.is_empty() {
+            command.env_remove("TMUX").env_remove("TMUX_PANE");
+        }
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut pipe = child.stdout.take().unwrap();
+        let reader = thread::spawn(move || {
+            let mut bytes = Vec::new();
+            pipe.read_to_end(&mut bytes)?;
+            Ok::<_, io::Error>(bytes)
+        });
+        let Some(status) = child.wait_timeout(Duration::from_secs(3))? else {
+            // Only reap the short-lived client we launched.
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "tmux client timed out",
+            ));
+        };
+        let data = reader
+            .join()
+            .map_err(|_| io::Error::other("output reader stopped"))??;
+        if !status.success() {
+            return Err(io::Error::other(format!(
+                "tmux {} failed; check session, target and socket",
+                args[0]
+            )));
+        }
+        Ok(String::from_utf8_lossy(&data)
+            .trim_end_matches('\n')
+            .to_owned())
+    }
+
+    fn window(&self) -> io::Result<String> {
+        let mut args = vec!["display-message", "-p"];
+        if let Some(anchor) = self.anchor.as_deref() {
+            args.extend(["-t", anchor]);
+        }
+        args.push("#{session_id}:#{window_id}");
+        let id = self.query(&args)?;
+        let (session, window) = id
+            .split_once(':')
+            .ok_or_else(|| io::Error::other("no tmux window found"))?;
+        if !valid_id(session, '$') || !valid_id(window, '@') {
+            return Err(io::Error::other("invalid session or window ID"));
+        }
+        if let Some((origin, _)) = self.anchor.as_deref().and_then(|s| s.split_once(':')) {
+            if session != origin {
+                return Err(io::Error::other("session changed"));
+            }
+        }
+        Ok(id)
+    }
+
+    fn inventory(&self, window: &str) -> io::Result<String> {
+        self.query(&[
+            "list-panes",
+            "-t",
+            window,
+            "-F",
+            "#{pane_id} #{pane_active} #{pane_dead} #{?@kovan-sidebar,1,0} #{pane_in_mode}",
+        ])
+    }
+
+    fn launch_lock() -> io::Result<std::fs::File> {
+        // Share one kernel lock across copies of the binary. It is released
+        // automatically on exit. Never lock a (possibly replaced) executable.
+        let root = env::var_os("XDG_RUNTIME_DIR")
+            .filter(|p| std::path::Path::new(p).is_absolute())
+            .map(std::path::PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(|p| std::path::PathBuf::from(p).join(".cache")))
+            .ok_or_else(|| io::Error::other("No user runtime directory"))?;
+        let path = root.join("kovan");
+        std::fs::create_dir_all(&path)?;
+        let guard = std::fs::File::open(path)?;
+        let start = std::time::Instant::now();
+        loop {
+            match guard.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock)
+                    if start.elapsed() < Duration::from_secs(4) =>
+                {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                Err(e) => return Err(io::Error::other(format!("sidebar launch lock: {e}"))),
+            }
+        }
+        Ok(guard)
+    }
+    fn open(&self) -> io::Result<()> {
+        if self.anchor.is_none()
+            && (self.socket.is_empty()
+                || self
+                    .query(&["-N", "list-sessions", "-F", "#{session_id}"])?
+                    .lines()
+                    .count()
+                    != 1)
+        {
+            return Err(io::Error::other(
+                "use -t SESSION or run kovan open inside tmux",
+            ));
+        }
+        let _guard = Self::launch_lock()?;
+        self.open_locked()
+    }
+
+    fn fit_panel(&self) -> io::Result<()> {
+        let Some(anchor) = self.anchor.as_deref() else {
+            return Ok(());
+        };
+        let data=self.query(&["display-message","-p","-t",anchor,
+          "#{@kovan-session} #{@kovan-sidebar} #{window_width} #{pane_width} #{window_zoomed_flag} #{window_panes}"])?;
+        // Never rebalance a user-provided layout or a zoomed window.
+        let fields: Vec<_> = data.split_whitespace().collect();
+        if let ["1" | "demo", "1", total, actual, "0", "2"] = fields.as_slice() {
+            if let (Ok(cols), Ok(current)) = (total.parse::<u16>(), actual.parse::<u16>()) {
+                let wanted = sidebar_width(cols);
+                if cols >= 40 && current.abs_diff(wanted) > 3 {
+                    self.query(&["resize-pane", "-t", anchor, "-x", &wanted.to_string()])?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn open_locked(&self) -> io::Result<()> {
+        let win = self.window()?;
+        if self.inventory(&win)?.lines().any(|s| {
+            matches!(
+                s.split_whitespace().collect::<Vec<_>>().as_slice(),
+                [_, _, "0", "1", _]
+            )
+        }) {
+            return Ok(());
+        }
+        let path = env::current_exe()?;
+        let exe = path
+            .to_str()
+            .ok_or_else(|| io::Error::other("executable path is not UTF-8"))?;
+        // Multiple command arguments tell tmux to exec directly without a shell.
+        let width = self
+            .query(&["display-message", "-p", "-t", &win, "#{window_width}"])?
+            .parse::<u16>()
+            .unwrap_or(90);
+        let panel_width = sidebar_width(width).to_string();
+        let side = self.query(&[
+            "split-window",
+            "-bfhdP",
+            "-l",
+            &panel_width,
+            "-F",
+            "#{pane_id}",
+            "-t",
+            &win,
+            exe,
+            "sidebar",
+            &win,
+        ])?;
+        if !valid_id(&side, '%') {
+            return Err(io::Error::other("expected sidebar pane ID"));
+        }
+        let side = format!("{win}.{side}");
+        self.query(&["set-option", "-p", "-t", &side, "@kovan-sidebar", "1"])?;
+        // Retain the user's global policy for every other pane.
+        self.query(&["set-option", "-p", "-t", &side, "remain-on-exit", "off"])?;
+        Ok(())
+    }
+}
+
+// Session membership is resolved on each scan. All free-text values are
+// stripped of record separators by tmux before crossing the process boundary.
+const PANE_FORMAT:&str = concat!(
+    "#{session_id}\x1f#{window_id}\x1f#{pane_id}\x1f#{pane_pid}\x1f#{pane_output_generation}:#{pane_width}:#{pane_height}\x1f#{pane_active}\x1f#{window_active}\x1f",
+    "#{pane_dead}\x1f#{?@kovan-sidebar,1,0}\x1f#{pane_in_mode}\x1f#{window_index}\x1f",
+    "#{s/[\x01-\x1f\x7f]/ /:window_name}\x1f#{s/[\x01-\x1f\x7f]/ /:pane_current_command}\x1f",
+    "#{s/[\x01-\x1f\x7f]/ /:@kovan-report}\x1f#{?@kovan-ending,1,0}\x1f#{?@kovan-sample,1,0}\x1f",
+    "#{s/[\x01-\x1f\x7f]/ /:@kovan-task}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-lane}\x1f",
+    "#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-name}\x1f#{s/[\x01-\x1f\x7f]/ /:pane_title}"
+);
+struct Entry<'a> {
+    session: &'a str,
+    window: &'a str,
+    id: &'a str,
+    pid: u32,
+    generation: &'a str,
+    active: bool,
+    dead: bool,
+    in_mode: bool,
+    index: &'a str,
+    window_name: &'a str,
+    command: &'a str,
+    label: &'a str,
+    title: &'a str,
+    report: &'a str,
+    sample: bool,
+    task: &'a str,
+    lane: &'a str,
+}
+
+fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
+    let mut entries = Vec::new();
+    let mut found = None;
+    for line in raw.lines() {
+        let fields: Vec<_> = line.split('\x1f').collect();
+        let &[session, window, id, pid, generation, active, current, dead, sidebar, mode, index, window_name, cmd, report, ending, sample, task, lane, agent, label, title] =
+            fields.as_slice()
+        else {
+            return Err(io::Error::other("invalid tmux inventory fields"));
+        };
+        if !valid_id(id, '%')
+            || !valid_id(window, '@')
+            || !valid_id(session, '$')
+            || found.is_some_and(|s| s != session)
+            || index.parse::<u32>().is_err()
+            || ![active, current, dead, sidebar]
+                .iter()
+                .all(|v| matches!(*v, "0" | "1"))
+        {
+            return Err(io::Error::other("invalid tmux inventory header"));
+        }
+        found = Some(session);
+        if ending == "1" {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if sidebar == "1" {
+            continue;
+        }
+        entries.push(Entry {
+            session,
+            window,
+            id,
+            pid: pid.parse().unwrap_or(0),
+            generation,
+            active: active == "1" && current == "1",
+            dead: dead == "1",
+            in_mode: mode != "0",
+            index,
+            window_name,
+            command: if agent.is_empty() { cmd } else { agent },
+            label,
+            title,
+            report,
+            sample: sample == "1",
+            task,
+            lane,
+        });
+    }
+    Ok(entries)
+}
+
+pub(crate) fn session_name(name: &str) -> io::Result<()> {
+    if !(1..=48).contains(&name.len())
+        || name.starts_with('-')
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+    {
+        return Err(io::Error::other(
+            "choose a 1–48 character session name with letters, digits, - or _",
+        ));
+    }
+    Ok(())
+}
+
+impl Mux {
+    fn session_rows(&self) -> io::Result<String> {
+        let mut args = vec!["list-panes", "-s", "-F", PANE_FORMAT];
+        if let Some(id) = self.anchor.as_deref() {
+            args.extend(["-t", id]);
+        }
+        self.query(&args)
+    }
+
+    fn list(&self) -> io::Result<Vec<Pane>> {
+        let raw = self.session_rows()?;
+        let mut rows = Vec::new();
+        let sampled_at = lifecycle::now();
+        for entry in parse_inventory(&raw)? {
+            let event = lifecycle::fresh(entry.report, sampled_at);
+            let agent = event
+                .map(|(kind, _)| kind)
+                .or_else(|| detect::canonical_agent(entry.command))
+                .or_else(|| detect::launcher::identify(entry.pid, entry.command));
+            let name = if !entry.label.is_empty() {
+                entry.label.to_owned()
+            } else if let Some(agent) = agent {
+                format!("{agent} {}", entry.id)
+            } else {
+                format!(
+                    "{} {}",
+                    if entry.command.is_empty() {
+                        "shell"
+                    } else {
+                        entry.command
+                    },
+                    entry.id
+                )
+            };
+            let (state, detail) = if entry.dead {
+                ("down".into(), "pane process exited".into())
+            } else if let Some((_, state)) = event {
+                (
+                    state.to_owned(),
+                    if entry.sample {
+                        "local_demo"
+                    } else {
+                        "pane_report"
+                    }
+                    .to_owned(),
+                )
+            } else if entry.in_mode {
+                ("unknown".into(), "pane in mode".into())
+            } else if let Some(kind) = agent {
+                let target = format!("{}:{}.{}", entry.session, entry.window, entry.id);
+                cache::detect(self, &entry, kind, || {
+                    self.query(&["capture-pane", "-p", "-t", &target]).ok()
+                })
+            } else {
+                ("unknown".into(), "unrecognized process".into())
+            };
+            rows.push(Pane {
+                id: entry.id.to_owned(),
+                task: entry.task.to_owned(),
+                lane: entry.lane.to_owned(),
+                name,
+                agent: agent.map(str::to_owned),
+                state,
+                detail,
+                active: entry.active,
+                window: format!("{} {}", entry.index, entry.window_name),
+            });
+        }
+        Ok(rows)
+    }
+
+    fn focus(&self, id: &str) -> io::Result<()> {
+        let raw = self.session_rows()?;
+        let entry = parse_inventory(&raw)?
+            .into_iter()
+            .find(|e| e.id == id)
+            .ok_or_else(|| io::Error::other("pane no longer available"))?;
+        let win = format!("{}:{}", entry.session, entry.window);
+        let target = format!("{win}.{}", entry.id);
+        self.query(&[
+            "select-pane",
+            "-t",
+            &target,
+            ";",
+            "select-window",
+            "-t",
+            &win,
+        ])?;
+        Ok(())
+    }
+
+    fn next(&self) -> io::Result<()> {
+        let panes = self.list()?;
+        let start = panes.iter().position(|p| p.active).map_or(0, |n| n + 1);
+        let order = panes.iter().cycle().skip(start).take(panes.len());
+        for state in ["blocked", "done"] {
+            if let Some(p) = order.clone().find(|p| p.state == state && !p.active) {
+                return self.focus(&p.id);
+            }
+        }
+        println!("No other pane needs attention.");
+        Ok(())
+    }
+
+    fn start(mut self, name: &str, detach: bool, demo: bool) -> io::Result<()> {
+        use std::io::IsTerminal;
+        session_name(name)?;
+        if env::var_os("TMUX").is_some() && self.socket.is_empty() {
+            return Err(io::Error::other(
+                "already inside tmux; use kovan open in this window",
+            ));
+        }
+        if !detach && (!io::stdout().is_terminal() || !io::stdin().is_terminal()) {
+            return Err(io::Error::other(
+                "start requires a terminal; use start --detach for headless use",
+            ));
+        }
+        let managed = self.socket.is_empty();
+        if managed {
+            self.socket = vec![
+                "-L".into(),
+                if demo { "kovan-demo" } else { "kovan" }.into(),
+            ];
+        }
+        let lock = Self::launch_lock()?;
+        let session = format!("={name}");
+        let (cols, lines) = crossterm::terminal::size().unwrap_or((120, 32));
+        let (width, height) = (cols.max(20).to_string(), lines.max(8).to_string());
+        let path = env::current_exe()?;
+        let executable = path
+            .to_str()
+            .ok_or_else(|| io::Error::other("invalid path"))?;
+        let mut create = Vec::new();
+        if managed {
+            create.extend(["-f", "/dev/null"]);
+        }
+        create.extend([
+            "new-session",
+            "-d",
+            "-s",
+            name,
+            "-n",
+            if demo { "design" } else { "work" },
+            "-x",
+            &width,
+            "-y",
+            &height,
+            "-P",
+            "-F",
+            "#{session_id}",
+        ]);
+        if demo {
+            create.extend([executable, "sample", "0"]);
+        }
+        let created = self.query(&create);
+        let marker = if demo { "demo" } else { "1" };
+        let resumed = created.is_err();
+        let sid = match created {
+            Ok(sid) if valid_id(&sid, '$') => {
+                for (key, value) in [
+                    ("@kovan-session", marker),
+                    ("mouse", "on"),
+                    ("status-position", "bottom"),
+                    ("status-style", "bg=colour234,fg=colour250"),
+                    (
+                        "status-left",
+                        "#[bg=colour220,fg=colour233,bold] KOVAN #[default]  #S  ",
+                    ),
+                    ("status-left-length", "36"),
+                    (
+                        "status-right",
+                        "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M ",
+                    ),
+                    ("status-right-length", "38"),
+                    ("window-status-current-style", "fg=colour220,bold"),
+                    ("window-status-current-format", " #I #W "),
+                    ("window-status-format", " #I #W "),
+                    ("pane-border-style", "fg=colour238"),
+                    ("pane-active-border-style", "fg=colour220"),
+                ] {
+                    let target = if key.starts_with("pane-") || key.starts_with("window-") {
+                        format!("{sid}:")
+                    } else {
+                        sid.clone()
+                    };
+                    self.query(&["set-option", "-t", &target, key, value])?;
+                }
+                if demo {
+                    for (num, title) in [("1", "tests"), ("2", "docs")] {
+                        self.query(&[
+                            "new-window",
+                            "-d",
+                            "-t",
+                            &format!("{sid}:"),
+                            "-n",
+                            title,
+                            executable,
+                            "sample",
+                            num,
+                        ])?;
+                    }
+                }
+                sid
+            }
+            Err(e) => {
+                let record = self
+                    .query(&[
+                        "display-message",
+                        "-p",
+                        "-t",
+                        &format!("{session}:"),
+                        "#{session_id} #{@kovan-session} #{session_name}",
+                    ])
+                    .map_err(|_| e)?;
+                let parts: Vec<_> = record.splitn(3, ' ').collect();
+                if parts.len() != 3
+                    || parts[1] != marker
+                    || parts[2] != name
+                    || !valid_id(parts[0], '$')
+                {
+                    return Err(io::Error::other(
+                        "name already in use by an unmanaged session",
+                    ));
+                }
+                parts[0].to_owned()
+            }
+            _ => return Err(io::Error::other("could not identify new tmux session")),
+        };
+        self.anchor = Some(format!("{sid}:"));
+        if resumed {
+            if demo {
+                self.query(&["set-option", "-u", "-t", &sid, "@kovan-ending"])?;
+            }
+            let raw = self.session_rows()?;
+            let live = parse_inventory(&raw)?;
+            if demo {
+                let panels = self.query(&[
+                    "list-panes",
+                    "-s",
+                    "-t",
+                    &format!("{sid}:"),
+                    "-F",
+                    "#{window_id} #{@kovan-sidebar} #{pane_dead} #{window_panes}",
+                ])?;
+                let mut orphans = panels
+                    .lines()
+                    .filter_map(|row| row.strip_suffix(" 1 0 1"))
+                    .filter(|w| valid_id(w, '@'));
+                for (n, (label, _)) in lifecycle::EXAMPLES.iter().enumerate() {
+                    if live
+                        .iter()
+                        .any(|e| e.sample && !e.dead && e.label == *label)
+                    {
+                        continue;
+                    }
+                    let number = n.to_string();
+                    let title = ["design", "tests", "docs"][n];
+                    if let Some(win) = orphans.next() {
+                        self.query(&[
+                            "split-window",
+                            "-hd",
+                            "-t",
+                            &format!("{sid}:{win}"),
+                            executable,
+                            "sample",
+                            &number,
+                        ])?;
+                    } else {
+                        self.query(&[
+                            "new-window",
+                            "-d",
+                            "-t",
+                            &format!("{sid}:"),
+                            "-n",
+                            title,
+                            executable,
+                            "sample",
+                            &number,
+                        ])?;
+                    }
+                }
+            } else if !live.iter().any(|row| !row.dead) {
+                self.query(&["split-window", "-h", "-t", &format!("{sid}:")])?;
+            }
+        }
+        if demo {
+            self.check_demo(&sid)?;
+            let windows = self.query(&["list-windows", "-t", &sid, "-F", "#{window_id}"])?;
+            for win in windows.lines().filter(|s| valid_id(s, '@')) {
+                self.anchor = Some(format!("{sid}:{win}"));
+                self.open_locked()?;
+            }
+        } else {
+            self.open_locked()?;
+        }
+        drop(lock);
+        if detach {
+            println!("KOVAN session {name} ready");
+            return Ok(());
+        }
+        let result = Command::new(crate::core_path())
+            .args(&self.socket)
+            .args(["attach-session", "-t", &sid])
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .status()?;
+        if !result.success() {
+            return Err(io::Error::other("could not attach tmux session"));
+        }
+        Ok(())
+    }
+}
+
+pub fn run() -> io::Result<()> {
+    let mut args = env::args().skip(1).peekable();
+    let mut mux = Mux {
+        socket: Vec::new(),
+        anchor: None,
+    };
+    if matches!(args.peek().map(String::as_str), Some("-L" | "-S")) {
+        mux.socket.push(args.next().unwrap());
+        mux.socket.push(
+            args.next()
+                .ok_or_else(|| io::Error::other("missing socket"))?,
+        );
+    } else {
+        mux.anchor = env::var("TMUX_PANE").ok().filter(|s| valid_id(s, '%'));
+    }
+    if args.peek().map(String::as_str) == Some("-t") {
+        args.next();
+        let name = args
+            .next()
+            .ok_or_else(|| io::Error::other("missing target session"))?;
+        if !matches!(
+            args.peek().map(String::as_str),
+            Some("list" | "open" | "next" | "desk" | "board" | "task" | "lane")
+        ) {
+            return Err(io::Error::other(
+                "-t SESSION works with list, open, next, board, task or lane",
+            ));
+        }
+        session_name(&name)?;
+        let listing = mux.query(&[
+            "list-sessions",
+            "-F",
+            "#{session_id} #{s/[\x01-\x1f\x7f]/ /:session_name}",
+        ])?;
+        let sid = listing
+            .lines()
+            .filter_map(|l| l.split_once(' '))
+            .find(|(id, n)| valid_id(id, '$') && *n == name)
+            .map(|(id, _)| id)
+            .ok_or_else(|| io::Error::other("target session not found"))?;
+        mux.anchor = Some(format!("{sid}:"));
+    }
+    let args: Vec<_> = args.collect();
+    let opts: Vec<_> = args.iter().map(String::as_str).collect();
+    match opts.as_slice() {
+        [] if mux.anchor.is_some() => mux.open()?,
+        [] if mux.socket.is_empty() => home::open(mux)?,
+        ["home"] => home::open(mux)?,
+        ["desk"] => home::desk::open(mux, None)?,
+        ["desk", "--groups", path] => home::desk::open(mux, Some(path))?,
+        ["internal-rail", source, file] => home::desk::rail(mux, source, file)?,
+        ["home", "--groups", path] => home::grouped(mux, path, false)?,
+        ["home", "--groups", path, "--json"] => home::grouped(mux, path, true)?,
+        [] | ["start"] => mux.start("main", false, false)?,
+        ["start", "--detach"] => mux.start("main", true, false)?,
+        ["start", "--detach", name] => mux.start(name, true, false)?,
+        ["start", name] => mux.start(name, false, false)?,
+        ["demo"] => mux.start("demo", false, true)?,
+        ["demo", "--detach"] => mux.start("demo", true, true)?,
+        ["sample", n] => mux.sample(n.parse().map_err(|_| io::Error::other("invalid sample"))?)?,
+        ["report", "clear"] => mux.report("", "clear")?,
+        ["report", agent, state] => mux.report(agent, state)?,
+        ["board"] => mux.board(false)?,
+        ["board", "--print"] => mux.board(true)?,
+        ["task", "--clear", id] => mux.clear_task(id)?,
+        ["task", id, text] => mux.task(id, text)?,
+        ["lane", id, lane] => mux.lane(id, lane)?,
+        ["review", rest @ ..] => crate::review::run(rest)?,
+        ["browse"] => crate::extras::browse(None)?,
+        ["browse", url] => crate::extras::browse(Some(url))?,
+        ["remote", "--print", host] => crate::extras::remote(host, "main", true)?,
+        ["remote", "--print", host, name] => crate::extras::remote(host, name, true)?,
+        ["remote", host] => crate::extras::remote(host, "main", false)?,
+        ["remote", host, name] => crate::extras::remote(host, name, false)?,
+        ["next"] => mux.next()?,
+        ["-h" | "--help" | "help"] => println!("{HELP}"),
+        ["--version" | "-V"] => println!("kovan {}", env!("CARGO_PKG_VERSION")),
+        ["classify", "--agent", agent] | ["classify", "--agent", agent, "--title", _] => {
+            let mut screen = String::new();
+            io::stdin().take(1_048_577).read_to_string(&mut screen)?;
+            if screen.len() > 1_048_576 {
+                return Err(io::Error::other("screen exceeds 1 MiB"));
+            }
+            let (state, detail) =
+                detect::classify(agent, &screen, opts.get(4).copied().unwrap_or_default());
+            println!("{}", serde_json::json!({"state":state,"detail":detail}));
+        }
+        ["open"] => mux.open()?,
+        ["list"] => println!("{}", serde_json::to_string(&mux.list()?)?),
+        ["sidebar", origin] if mux.anchor.as_deref().is_some_and(|a| valid_id(a, '%')) => {
+            let (sid, wid) = origin
+                .split_once(':')
+                .ok_or_else(|| io::Error::other("use kovan open"))?;
+            if !valid_id(sid, '$') || !valid_id(wid, '@') {
+                return Err(io::Error::other("invalid sidebar origin"));
+            }
+            let raw = mux.anchor.clone().unwrap_or_default();
+            let full = format!("{origin}.{raw}");
+            let id = full.as_str();
+            mux.anchor = Some(full.clone());
+            if mux.query(&["display-message", "-pt", id, "#{pane_pid}"])?
+                != std::process::id().to_string()
+            {
+                return Err(io::Error::other("use kovan open"));
+            }
+            mux.query(&["set-option", "-pt", id, "@kovan-sidebar", "1"])?;
+            let _ = mux.fit_panel();
+            let reader = mux.clone();
+            sidebar::run(
+                move || {
+                    Ok(reader
+                        .list()?
+                        .into_iter()
+                        .map(|p| Row {
+                            id: p.id,
+                            name: p.name,
+                            window: p.window,
+                            agent: p.agent,
+                            state: p.state,
+                            detail: p.detail,
+                            active: p.active,
+                        })
+                        .collect())
+                },
+                |id| mux.focus(id),
+                || {
+                    let _ = mux.fit_panel();
+                },
+                |wake| crate::watch::start(&raw, wake),
+            )?;
+        }
+        _ => return Err(io::Error::other(HELP)),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_numeric_tmux_ids() {
+        assert!(valid_id("%15", '%'));
+        for bad in ["%", "%1\n%10", "@22", "%1.a", "x%2", "%١"] {
+            assert!(!valid_id(bad, '%'));
+        }
+    }
+}
