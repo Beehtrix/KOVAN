@@ -1,0 +1,59 @@
+[KOVAN](../README.md) / [Documentation](../README.md#documentation)
+
+# Verify a candidate
+
+Use a disposable checkout and local examples. Keep credentials and private work out of screenshots. Record the commit, binary paths, terminal version, operating system and viewport. Test the copy you intend to distribute.
+
+## Automated checks
+
+```sh
+git rev-parse HEAD
+cargo fetch --locked
+make check
+make test
+./target/release/kovan --version
+./target/core/tmux -V
+git diff --exit-code --stat
+```
+
+After the initial dependency fetch the Make targets use local inputs. An existing Cargo cache can skip that fetch. Tests also use Bash, Git, jq, Python 3, Clippy and rustfmt. If you set CARGO_TARGET_DIR, adjust the binary paths accordingly.
+
+| Target | What it exercises |
+| --- | --- |
+| `make core` | Compile the shipped tmux source in its own build directory |
+| `make test` | Run Rust tests and the integration scripts using the debug binary |
+| `make check-core` | Run Rust tests and integration scripts with a release CLI |
+| `make check` | Check formatting and Clippy, then run check-core |
+| `python3 scripts/check-docs.py` | Check local guide links, coverage totals and the offline comparison data |
+
+Build the core first if invoking Cargo tests directly. If your branch includes the [source replay change](https://github.com/umitkacar/KOVAN/pull/1), run `TMUX_ARCHIVE=/path/to/tmux-3.8a.tar.gz make check` to test against that exact release tarball. A green documentation check alone does not verify a live installation.
+
+## Computer Use walkthrough
+
+Use the GUI in a fresh terminal. When sharing a display, agree on a single person controlling input at a time. Mark each row pass, fail or not run. Record what you saw, including the first unexpected action.
+
+| Action | Expected observation |
+| --- | --- |
+| Launch `kovan demo` | Three examples, no provider login |
+| Press Enter in the first example | Its status changes and other examples remain visible |
+| Tab, then **n** | Attention filter changes the visible set |
+| Clear filters, type **/api**, Enter twice | The test example receives focus |
+| Click a different example | Active pane follows the click |
+| Open and dismiss help in the sidebar | Focus and selection remain understandable |
+| Enlarge, shrink and reset the font | Text changes without changing a global profile |
+| Run `kovan -L kovan-demo -t demo board --print` in a second shell | The same example panes are represented |
+| Open Home and select **p** on a disposable shell | Preview stays read-only |
+| Use desk with two disposable shells | Type harmless sample text, switch and return. Only the intended shell receives it |
+| Reduce the window width and widen it | Navigation remains usable. Record the direct-attach fallback for narrow windows |
+| Detach the view and reconnect | The original shell processes remain available |
+| Open the HTML tour and comparison locally | Search, filters and reset work without network access |
+
+## Workflow and recovery
+
+[Workflow scenarios](../tests/workflow.sh) create their own tmux servers and exercise waits, timeout handling, exact session names, journal storage, concurrent acceptance, offline recovery, malformed history and HTML escaping. [Demo checks](../tests/demo.py) exercise interactive examples. [Desk checks](../tests/desk.sh) verify actual keyboard input paths. The [targeting regressions](../tests/targeting.rs) exercise session and window changes.
+
+For an optional offline detector comparison, put a separate Herdr CLI on PATH, build the release binary and run `python3 tests/compare.py /absolute/path/to/a/new-directory` from the repository root. The script alternates fresh CLI processes over example screens. These measurements include command startup and different parsing paths. They do not predict live interactive performance.
+
+## Independent feedback
+
+For each test, record the observable result before checking another reviewer's notes. Include one task that felt effortless, one step you would change and whether you would use the product daily. Separate missing functionality from a crash or focus defect. Include short reproduction steps for failures. Never include a raw journal or real agent transcript.
