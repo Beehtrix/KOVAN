@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Exercise independent servers with deliberately overlapping pane IDs.
+set -euo pipefail
+unset TMUX TMUX_PANE
+bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
+root=$(mktemp -d "${TMPDIR:-/tmp}/kv-host.XXXXXX")
+export HOME="$root" SHELL=/bin/sh TERM=xterm-256color XDG_STATE_HOME="$root/state" TMUX_TMPDIR="$root"
+east="$root/e.sock"; west="$root/w.sock"; display="$root/screen.sock"
+file="$root/hosts.toml"
+cleanup() {
+    if [[ -S "$display" ]]; then tmux -S "$display" kill-session -t '=display' 2>/dev/null || true; fi
+    if [[ -S "$east" ]]; then tmux -S "$east" kill-session -t '=studio' || true; fi
+    if [[ -S "$west" ]]; then tmux -S "$west" kill-session -t '=studio' || true; fi
+}
+trap cleanup EXIT
+trap 'echo "Host scenario failed on line $LINENO" >&2' ERR
+cat >"$file" <<EOF
+[[machine]]
+name = "east"
+socket = "$east"
+[[machine]]
+name = "west"
+socket = "$west"
+EOF
+create_host() {
+    tmux -S "$1" -f /dev/null new-session -d -s studio -n code -x 100 -y 32 /bin/cat -u
+    tmux -S "$1" set-option -pt %0 @kovan-name "$2"
+}
+create_host "$east" Alpha
+create_host "$west" Beta
+reject() {
+    if "$@" > "$root/rejected.log" 2>&1; then echo 'Expected rejection' >&2; exit 1; fi
+}
+"$bin" machines "$file" --json | jq -e '.complete and (.machines|length)==2 and all(.machines[];.online and .panes[0].pin.pane==0)' >/dev/null
+"$bin" -S "$east" -t studio task %0 'Check both themes'
+inventory=$("$bin" machines "$file")
+echo "$inventory"
+a=$(awk '$1 ~ /^east\//{print $1}' <<<"$inventory")
+b=$(awk '$1 ~ /^west\//{print $1}' <<<"$inventory")
+[[ -n "$a" && -n "$b" ]]
+propose() {
+    "$bin" transfer "$file" "$a" "$b" --id job-01 --note "$1" --stage verify
+}
+id=$(propose 'Compare results' | jq -er 'select(.state=="pending") | .id')
+[[ $(propose 'Compare results' | jq -er '.id') == "$id" ]]
+reject propose 'Conflicting replay'
+"$bin" -S "$west" -t studio list | jq -e '.[0].task==""' >/dev/null
+"$bin" -S "$west" -t studio inbox --json | jq -e --arg id "$id" 'any(.items[]; .id==$id and .from=="east/%0" and .to=="west/%0" and .stage=="verify" and (has("note")|not))' >/dev/null
+reject "$bin" -S "$east" -t studio accept "$id"
+"$bin" -S "$west" -t studio accept "$id" --json | jq -e '.state=="accepted"' >/dev/null
+propose 'Compare results' | jq -e '.state=="accepted"' >/dev/null
+"$bin" -S "$west" -t studio list | jq -e '.[0].task=="Check both themes"' >/dev/null
+echo 'PASS  colliding pane IDs, receipt, idempotent retry, conflict and manual acceptance'
+
+tmux -S "$display" -f /dev/null new-session -d -s display -x 140 -y 32 \
+    /usr/bin/env -u TMUX -u TMUX_PANE "$bin" desk --machines "$file"
+screen() { tmux -S "$display" capture-pane -p -t '=display:'; }
+wait_text() {
+    for try in {1..140}; do
+        if [[ $(screen) == *"$1"* ]]; then return; fi
+        sleep .05
+    done
+    screen
+    echo "Missing $1" >&2; return 1
+}
+input() { tmux -S "$display" send-keys -t '=display:' "$@"; }
+choose() {
+    input F9
+    sleep .12
+    input / "$1"
+    wait_text "/ $1"
+    input Enter
+    for try in {1..100}; do
+        [[ -n $(tmux -S "$2" list-clients -F '#{client_pid}') ]] && return
+        sleep .05
+    done
+    screen; return 1
+}
+wait_text Alpha
+wait_text Beta
+for name in east west east; do
+    case "$name" in
+        east) sock=$east ;;
+        west) sock=$west ;;
+    esac
+    choose "$name" "$sock"
+    sleep .15
+    input -l "typed-$name"
+    wait_text "typed-$name"
+    wait_text KOVAN
+done
+[[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-east ]]
+[[ $(tmux -S "$west" capture-pane -p -t %0) == typed-west ]]
+echo 'PASS  alternating real clients, rail retained, typing isolated'
+# Another attached client changes the session's active window.
+other=$(tmux -S "$east" new-window -t studio: -n Elsewhere -P -F '#{pane_id}' /bin/cat -u)
+wait_text Elsewhere
+choose Alpha "$east"
+for attempt in {1..65}; do
+    if [[ $(tmux -S "$east" display-message -pt studio: '#{pane_id}') == %0 ]]; then break; fi
+    sleep .05
+done
+[[ $(tmux -S "$east" display-message -pt studio: '#{pane_id}') == %0 ]]
+[[ -z $(tmux -S "$east" capture-pane -pt "$other") ]]
+echo 'PASS  reselect restores the requested source after an external window change'
+tmux -S "$west" kill-session -t '=studio'
+wait_text OFFLINE
+wait_text Alpha
+if "$bin" machines "$file" --json >"$root/partial.json"; then exit 1; fi
+jq -e '(.complete|not) and .machines[0].online and (.machines[1].online|not)' "$root/partial.json" >/dev/null
+create_host "$west" Recovered
+wait_text Recovered
+reject "$bin" transfer "$file" "$a" "$b" --id job-02 --note 'No stale route'
+grep -q 'destination refused' "$root/rejected.log"
+choose west "$west"
+input F9
+sleep .1
+input q
+for try in {1..80}; do
+    [[ -z $(tmux -S "$west" list-clients -F '#{client_pid}') ]] && break
+    sleep .05
+done
+[[ -z $(tmux -S "$west" list-clients -F '#{client_pid}') ]]
+[[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-east ]]
+echo 'PASS  offline isolation, reconnect, stale target refusal and source survival'

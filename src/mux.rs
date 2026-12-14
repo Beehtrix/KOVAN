@@ -5,6 +5,7 @@ mod home;
 mod inbox;
 mod journal;
 mod lifecycle;
+mod machines;
 mod tasks;
 mod wait;
 use crate::{
@@ -24,6 +25,10 @@ use wait_timeout::ChildExt;
 const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan                                Home outside tmux, sidebar inside tmux
   kovan desk [--groups FILE]           Keep a left rail beside a live tmux client
+  kovan machines FILE [--json]         Live inventory from explicitly configured hosts
+  kovan roster [--json]                Optional read-only mesh-list roster
+  kovan desk --machines FILE [--mesh]  One rail across local and SSH machines
+  kovan transfer FILE FROM TO --id REQUEST --note TEXT [--stage STAGE]
   kovan home [--groups FILE]           Local workspaces, previews and SSH
   kovan demo [--detach]                Three offline interactive examples
   kovan report AGENT STATE             Publish a pane-local status for 30 seconds
@@ -754,6 +759,20 @@ pub fn run() -> io::Result<()> {
         [] if mux.anchor.is_some() => mux.open()?,
         [] if mux.socket.is_empty() => home::open(mux)?,
         ["home"] => home::open(mux)?,
+        ["desk", "--machines", file] if mux.socket.is_empty() && mux.anchor.is_none() => {
+            machines::run(&mux, "desk", &[file])?
+        }
+        ["machine-welcome"] => {
+            println!("KOVAN   /   Machines\r\n\r\nChoose a terminal on the left.\r\nF9   Machine list     F10   Terminal     q   Close from the list");
+            loop {
+                thread::park();
+            }
+        }
+        ["desk", "--machines", file, "--mesh"] if mux.socket.is_empty() && mux.anchor.is_none() => {
+            machines::run(&mux, "desk", &[file, "--mesh"])?
+        }
+        [op @ ("roster" | "machines" | "transfer" | "machine-inventory" | "machine-receive"
+        | "machine-join" | "internal-machines"), rest @ ..] => machines::run(&mux, op, rest)?,
         ["desk"] => home::desk::open(mux, None)?,
         ["desk", "--groups", path] => home::desk::open(mux, Some(path))?,
         ["internal-rail", source, file] => home::desk::rail(mux, source, file)?,

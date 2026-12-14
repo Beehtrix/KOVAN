@@ -169,6 +169,28 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
                 .iter()
                 .position(|l| matches!(*l, "›" | "› Ask Codex to do anything"))
             {
+                // The compact UI omits the separator rule. Require the exact
+                // untouched placeholder, a model marker and the shortcuts line.
+                if (2..=5).contains(&pos)
+                    && tail[pos] == "› Ask Codex to do anything"
+                    && tail[0].contains("? for shortcuts")
+                    && tail[1..pos].iter().any(|line| {
+                        line.contains('·')
+                            && line.split_whitespace().any(|word| {
+                                word.strip_prefix("GPT-").is_some_and(|rest| {
+                                    rest.starts_with(|c: char| c.is_ascii_digit())
+                                })
+                            })
+                    })
+                    && !tail[..pos]
+                        .iter()
+                        .any(|line| line.contains("interrupt") || line.contains("queued"))
+                {
+                    if tail[0].contains("Goal achieved") {
+                        return ("done".into(), "codex_goal_achieved".into());
+                    }
+                    return ("idle".into(), "codex_compact_ready".into());
+                }
                 if (3..=5).contains(&pos)
                     && tail[pos - 1].starts_with("────")
                     && tail[pos - 1].chars().all(|c| c == '─')
@@ -346,6 +368,29 @@ mod tests {
             "unknown"
         );
     }
+    #[test]
+    fn codex_compact_model_footer_needs_an_empty_live_composer() {
+        let frame="› Ask Codex to do anything\nGPT-6.x Astra · demo · medium\n← to return · ? for shortcuts";
+        assert_eq!(classify("codex", frame, "host").0, "idle");
+        assert_eq!(
+            classify("codex", &format!("{frame} · Goal achieved"), "host").0,
+            "done"
+        );
+        assert_eq!(
+            classify("codex", &frame.replace(" · medium", "\n· medium"), "host").0,
+            "idle"
+        );
+        for invalid in [
+            frame.replace("Ask Codex to do anything", "draft"),
+            frame.replace("GPT-6.x", "example"),
+            frame.replace("? for shortcuts", "unknown"),
+            frame.replace("medium", "queued"),
+            format!("• Working (1m 4s • esc to interrupt)\n{frame}"),
+        ] {
+            assert_ne!(classify("codex", &invalid, "host").0, "idle");
+        }
+    }
+
     #[test]
     fn codex_wrapped_footers_require_a_clean_composer() {
         let frame="› Ask Codex to do anything\n──────────────\nGPT-6 · project\n· medium\n? for shortcuts";

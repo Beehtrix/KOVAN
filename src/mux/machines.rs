@@ -1,0 +1,613 @@
+//! Explicit endpoints only. All inventory and handoff traffic is bounded JSON.
+//! Interactive terminals always own a separate PTY.
+mod desk;
+mod roster;
+use super::{inbox::clean, journal, lifecycle, parse_inventory, session_name, Mux};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashSet,
+    env, fs,
+    io::{self, Read, Write},
+    os::unix::process::CommandExt,
+    path::Path,
+    process::{Command, Stdio},
+    thread,
+    time::Duration,
+};
+use wait_timeout::ChildExt;
+
+const LIMIT: u64 = 4 * 1024 * 1024;
+const PROTOCOL: u8 = 1;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    machine: Vec<Machine>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Machine {
+    name: String,
+    #[serde(default)]
+    ssh: Option<String>,
+    #[serde(default)]
+    socket: Option<String>,
+    #[serde(default)]
+    server: Option<String>,
+}
+
+fn load(file: &str) -> io::Result<Vec<Machine>> {
+    let meta = fs::symlink_metadata(file)?;
+    if !meta.is_file() || meta.len() > 65536 {
+        return Err(io::Error::other(
+            "expected a regular machines file under 64 KiB",
+        ));
+    }
+    let config: Config = toml::from_str(&fs::read_to_string(file)?)
+        .map_err(|_| io::Error::other("invalid machines TOML"))?;
+    validate(&config.machine)?;
+    Ok(config.machine)
+}
+fn validate(hosts: &[Machine]) -> io::Result<()> {
+    if !(1..=16).contains(&hosts.len()) {
+        return Err(io::Error::other("configure 1–16 machines"));
+    }
+    let mut names = HashSet::new();
+    let mut routes = HashSet::new();
+    for m in hosts {
+        session_name(&m.name)?;
+        session_name(m.server())?;
+        if !names.insert(m.name.to_ascii_lowercase())
+            || !routes.insert((&m.ssh, &m.socket, m.server()))
+            || m.ssh
+                .as_ref()
+                .is_some_and(|host| !crate::extras::host_name(host))
+            || m.socket.as_ref().is_some_and(|p| {
+                m.ssh.is_some()
+                    || m.server.is_some()
+                    || !Path::new(p).is_absolute()
+                    || p.contains(';')
+                    || p.chars().any(char::is_control)
+            })
+        {
+            return Err(io::Error::other(
+                "duplicate or invalid machine name, endpoint or socket",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Pin {
+    server: u32,
+    started: u64,
+    session: u32,
+    window: u32,
+    pane: u32,
+    pid: u32,
+}
+impl Pin {
+    fn encode(&self) -> String {
+        format!(
+            "{}.{}.{}.{}.{}.{}",
+            self.server, self.started, self.session, self.window, self.pane, self.pid
+        )
+    }
+    fn parse(raw: &str) -> io::Result<Self> {
+        let fields: Vec<_> = raw.split('.').collect();
+        let bad = || io::Error::other("invalid pane identity");
+        let [a, b, c, d, e, f] = fields.as_slice() else {
+            return Err(bad());
+        };
+        let p = Self {
+            server: a.parse().map_err(|_| bad())?,
+            started: b.parse().map_err(|_| bad())?,
+            session: c.parse().map_err(|_| bad())?,
+            window: d.parse().map_err(|_| bad())?,
+            pane: e.parse().map_err(|_| bad())?,
+            pid: f.parse().map_err(|_| bad())?,
+        };
+        if p.encode() != raw || p.server == 0 || p.started == 0 {
+            return Err(bad());
+        }
+        Ok(p)
+    }
+    fn id(&self) -> String {
+        format!("%{}", self.pane)
+    }
+    fn dest(&self) -> String {
+        format!("${}:@{}.%{}", self.session, self.window, self.pane)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Row {
+    session: String,
+    name: String,
+    state: String,
+    task: String,
+    pin: Pin,
+    #[serde(default)]
+    active: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    target: String,
+    available: bool,
+}
+#[derive(Serialize, Deserialize)]
+struct Inventory {
+    version: u8,
+    panes: Vec<Row>,
+}
+
+fn inventory(mux: &Mux) -> io::Result<Inventory> {
+    let format = format!(
+        "#{{pid}} #{{start_time}} #{{s/[\x01-\x1f\x7f]/ /:session_name}}\x1f{}",
+        super::PANE_FORMAT
+    );
+    let raw = mux.query(&["-N", "list-panes", "-a", "-F", &format])?;
+    let mut panes = vec![];
+    let bad = || io::Error::other("invalid pane inventory");
+    let now = lifecycle::now();
+    for line in raw.lines() {
+        let (prefix, body) = line.split_once('\x1f').ok_or_else(bad)?;
+        let mut head = prefix.splitn(3, ' ');
+        let mut number = || head.next().ok_or_else(bad);
+        let server = number()?.parse().map_err(|_| bad())?;
+        let started = number()?.parse().map_err(|_| bad())?;
+        let session = clean(number()?);
+        let Some(e) = parse_inventory(body)?.pop() else {
+            continue;
+        };
+        let pin = Pin {
+            server,
+            started,
+            session: e.session[1..].parse().map_err(|_| bad())?,
+            window: e.window[1..].parse().map_err(|_| bad())?,
+            pane: e.id[1..].parse().map_err(|_| bad())?,
+            pid: e.pid,
+        };
+        let p = mux.classify_entry(&e, now, Duration::from_secs(2));
+        let state = if p.agent.is_none() && p.state == "unknown" {
+            "shell".to_owned()
+        } else {
+            p.state
+        };
+        panes.push(Row {
+            session,
+            name: clean(&p.name),
+            state,
+            task: p.task,
+            pin,
+            active: e.active,
+            target: String::new(),
+            available: !e.dead && !e.in_mode && e.pid > 0,
+        });
+    }
+    Ok(Inventory {
+        version: PROTOCOL,
+        panes,
+    })
+}
+
+fn check_target(mux: &Mux, pin: &Pin) -> io::Result<()> {
+    let target = pin.dest();
+    let identity=mux.query(&["-N","display-message","-p","-t",&target,
+        "#{pid}.#{start_time}.#{session_id}.#{window_id}.#{pane_id}.#{pane_pid} #{pane_dead} #{pane_in_mode} #{?@kovan-sidebar,1,0}"])?;
+    let expected = format!(
+        "{}.{}.${}.@{}.%{}.{} 0 0 0",
+        pin.server, pin.started, pin.session, pin.window, pin.pane, pin.pid
+    );
+    if identity != expected || pin.pid == 0 {
+        return Err(io::Error::other("target moved, closed or unavailable"));
+    }
+    Ok(())
+}
+
+impl Machine {
+    fn server(&self) -> &str {
+        self.server.as_deref().unwrap_or("kovan")
+    }
+    fn command(&self, verb: &str, pin: Option<&Pin>, tty: bool) -> io::Result<Command> {
+        let mut cmd = if let Some(host) = &self.ssh {
+            let mut c = Command::new("ssh");
+            if let Some(config) = env::var_os("KOVAN_SSH_CONFIG") {
+                let path = Path::new(&config);
+                if !path.is_absolute() || !path.is_file() || config.to_string_lossy().contains(';')
+                {
+                    return Err(io::Error::other("expected an absolute SSH config path"));
+                }
+                c.arg("-F").arg(config);
+            }
+            // Only fixed words, validated server names and numeric pins go
+            // through the remote command line. Operator text travels on stdin.
+            c.args([
+                if tty { "-tt" } else { "-T" },
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=4",
+                "-o",
+                "ServerAliveInterval=5",
+                "-o",
+                "ServerAliveCountMax=2",
+                "--",
+                host,
+                "kovan",
+            ]);
+            c
+        } else {
+            Command::new(env::current_exe()?)
+        };
+        cmd.env_remove("TMUX").env_remove("TMUX_PANE");
+        if let Some(socket) = &self.socket {
+            cmd.args(["-S", socket]);
+        } else {
+            cmd.args(["-L", self.server()]);
+        }
+        cmd.arg(verb);
+        if let Some(p) = pin {
+            cmd.arg(p.encode());
+        }
+        Ok(cmd)
+    }
+    fn request(
+        &self,
+        verb: &str,
+        pin: Option<&Pin>,
+        input: Option<Vec<u8>>,
+    ) -> io::Result<Vec<u8>> {
+        exchange(self.command(verb, pin, false)?, input)
+    }
+    fn snapshot(&self) -> io::Result<Vec<Row>> {
+        let data = self.request("machine-inventory", None, None)?;
+        let mut snap: Inventory =
+            serde_json::from_slice(&data).map_err(|_| io::Error::other("invalid inventory"))?;
+        let mut seen = HashSet::new();
+        if snap.version != PROTOCOL {
+            return Err(io::Error::other("incompatible endpoint"));
+        }
+        for row in &mut snap.panes {
+            if !seen.insert((row.pin.session, row.pin.pane))
+                || row.pin.server == 0
+                || row.pin.started == 0
+                || !matches!(
+                    row.state.as_str(),
+                    "idle" | "working" | "blocked" | "down" | "done" | "unknown" | "shell"
+                )
+            {
+                return Err(io::Error::other("malformed inventory"));
+            }
+            row.target = format!("{}/{}", self.name, row.pin.encode());
+            row.session = clean(&row.session);
+            row.name = clean(&row.name);
+            row.task = clean(&row.task);
+        }
+        Ok(snap.panes)
+    }
+}
+#[derive(Serialize)]
+struct Status {
+    machine: String,
+    online: bool,
+    panes: Vec<Row>,
+}
+fn list(file: &str, json: bool) -> io::Result<()> {
+    let machines = load(file)?;
+    let rows = thread::scope(|s| {
+        let workers: Vec<_> = machines
+            .iter()
+            .map(|m| s.spawn(move || m.snapshot()))
+            .collect();
+        workers
+            .into_iter()
+            .zip(&machines)
+            .map(|(h, m)| {
+                let result = h.join().map_err(|_| io::Error::other("worker stopped"))?;
+                Ok(Status {
+                    machine: m.name.clone(),
+                    online: result.is_ok(),
+                    panes: result.unwrap_or_default(),
+                })
+            })
+            .collect::<io::Result<Vec<_>>>()
+    })?;
+    let complete = rows.iter().all(|h| h.online);
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"version":PROTOCOL,"complete":complete,"machines":rows})
+        );
+    } else {
+        for host in rows {
+            println!(
+                "{} · {}",
+                host.machine,
+                if host.online { "online" } else { "unavailable" }
+            );
+            for p in host.panes {
+                println!(
+                    "  {}/{}  {}  {}  {}",
+                    host.machine,
+                    p.pin.encode(),
+                    p.session,
+                    p.name,
+                    p.state
+                );
+            }
+        }
+    }
+    if !complete {
+        return Err(io::Error::other("one or more machines unavailable"));
+    }
+    Ok(())
+}
+pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
+    match (op, args) {
+        ("machines", [file]) => list(file, false),
+        ("machines", [file, "--json"]) => list(file, true),
+        ("roster", []) => roster::list(false),
+        ("roster", ["--json"]) => roster::list(true),
+        ("desk", [file]) => desk::open(file, false),
+        ("desk", [file, "--mesh"]) => desk::open(file, true),
+        ("internal-machines", [file, "local"]) => desk::rail(mux, file, false),
+        ("internal-machines", [file, "mesh"]) => desk::rail(mux, file, true),
+        ("machine-inventory", []) => {
+            serde_json::to_writer(io::stdout().lock(), &inventory(mux)?)?;
+            Ok(())
+        }
+
+        ("machine-join", [encoded]) => {
+            let p = Pin::parse(encoded)?;
+            check_target(mux, &p)?;
+            Err(Command::new(crate::core_path())
+                .args(&mux.socket)
+                .args(["-N", "attach-session", "-E", "-t", &p.dest()])
+                .env_remove("TMUX")
+                .env_remove("TMUX_PANE")
+                .exec())
+        }
+        ("transfer", rest) => transfer(rest),
+        ("machine-receive", [encoded]) => receive(mux, &Pin::parse(encoded)?),
+        _ => Err(io::Error::other("see kovan --help for machine commands")),
+    }
+}
+
+#[derive(Deserialize, Serialize, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Proposal {
+    pub version: u8,
+    pub request: String,
+    pub origin: String,
+    pub from: String,
+    pub destination: String,
+    pub to: String,
+    pub title: String,
+    pub note: String,
+    pub stage: String,
+}
+fn endpoint<'a>(hosts: &'a [Machine], arg: &str) -> io::Result<(&'a Machine, Pin)> {
+    let (name, raw) = arg
+        .split_once('/')
+        .ok_or_else(|| io::Error::other("use the machine/pin value from machines FILE"))?;
+    let host = hosts
+        .iter()
+        .find(|m| m.name == name)
+        .ok_or_else(|| io::Error::other("unknown machine"))?;
+    Ok((host, Pin::parse(raw)?))
+}
+fn transfer(args: &[&str]) -> io::Result<()> {
+    let [file, from, to, "--id", request, "--note", note, options @ ..] = args else {
+        return Err(io::Error::other(
+            "transfer FILE FROM TO --id REQUEST --note TEXT [--stage STAGE]",
+        ));
+    };
+    let stage = match options {
+        [] => "build",
+        ["--stage", label] => label,
+        _ => return Err(io::Error::other("invalid stage flag")),
+    };
+    session_name(request)?;
+    let hosts = load(file)?;
+    let (src, a) = endpoint(&hosts, from)?;
+    let (dst, b) = endpoint(&hosts, to)?;
+    if src.name == dst.name {
+        return Err(io::Error::other("choose distinct machines"));
+    }
+    let row = src
+        .snapshot()?
+        .into_iter()
+        .find(|row| row.pin == a && row.available)
+        .ok_or_else(|| io::Error::other("source changed or unavailable"))?;
+    let proposal = Proposal {
+        version: PROTOCOL,
+        request: request.to_string(),
+        origin: src.name.clone(),
+        from: a.encode(),
+        destination: dst.name.clone(),
+        to: b.encode(),
+        title: row.task,
+        note: note.to_string(),
+        stage: stage.to_string(),
+    };
+    proposal.validate()?;
+    let output = dst
+        .request(
+            "machine-receive",
+            Some(&b),
+            Some(serde_json::to_vec(&proposal)?),
+        )
+        .map_err(|_| {
+            io::Error::other(
+                "no confirmed receipt; check destination history before retrying with the same ID",
+            )
+        })?;
+    if output == b"refused\n" {
+        return Err(io::Error::other(
+            "destination refused the proposal; recheck the target, task and request ID",
+        ));
+    }
+    let receipt: Receipt = serde_json::from_slice(&output)?;
+    if receipt.request != *request
+        || receipt.to != b.encode()
+        || !super::valid_id(&receipt.id, 'h')
+        || !matches!(
+            receipt.state.as_str(),
+            "pending" | "assigning" | "accepted" | "cancelled" | "restored"
+        )
+    {
+        return Err(io::Error::other("invalid destination receipt"));
+    }
+    println!("{}", serde_json::to_string(&receipt)?);
+    Ok(())
+}
+impl Proposal {
+    pub(super) fn validate(&self) -> io::Result<()> {
+        session_name(&self.origin)?;
+        session_name(&self.destination)?;
+        session_name(&self.request)?;
+        Pin::parse(&self.from)?;
+        Pin::parse(&self.to)?;
+        if self.version != PROTOCOL
+            || self.origin == self.destination
+            || !journal::stage(&self.stage)
+            || !journal::printable(&self.note, 1000)
+            || !journal::printable(&self.title, 120)
+            || self.title.ends_with(';')
+        {
+            return Err(io::Error::other(
+                "check task title, stage, destination and note",
+            ));
+        }
+        Ok(())
+    }
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Receipt {
+    pub request: String,
+    pub id: String,
+    pub to: String,
+    pub state: String,
+}
+fn receive(mux: &Mux, pin: &Pin) -> io::Result<()> {
+    let mut body = vec![];
+    io::stdin().take(32769).read_to_end(&mut body)?;
+    if body.len() > 32768 {
+        return Err(io::Error::other("proposal too large"));
+    }
+    let p: Proposal = serde_json::from_slice(&body)?;
+    p.validate()?;
+    if pin.encode() != p.to {
+        return Err(io::Error::other("unexpected target"));
+    }
+    let from = Pin::parse(&p.from)?;
+    let mut session = mux.clone();
+    session.anchor = Some(format!("${}:", pin.session));
+    let receipt = match journal::propose(&session, p, &from.id(), &pin.id(), || {
+        check_target(&session, pin)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "target unavailable"))
+    }) {
+        Ok(row) => row,
+        Err(e) if e.kind() == io::ErrorKind::InvalidInput => {
+            println!("refused");
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    println!("{}", serde_json::to_string(&receipt)?);
+    Ok(())
+}
+
+fn exchange(mut command: Command, input: Option<Vec<u8>>) -> io::Result<Vec<u8>> {
+    let mut child = command
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut stdout = child.stdout.take().unwrap();
+    let drain = thread::spawn(move || {
+        let mut bytes = vec![];
+        stdout.by_ref().take(LIMIT + 1).read_to_end(&mut bytes)?;
+        Ok::<_, io::Error>(bytes)
+    });
+    let writer = input.map(|bytes| {
+        let mut pipe = child.stdin.take().unwrap();
+        thread::spawn(move || pipe.write_all(&bytes))
+    });
+    let status = match child.wait_timeout(Duration::from_secs(7)) {
+        Ok(Some(s)) => s,
+        other => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(other
+                .err()
+                .unwrap_or_else(|| io::ErrorKind::TimedOut.into()));
+        }
+    };
+    if !status.success() {
+        return Err(io::Error::other("endpoint unavailable or request refused"));
+    }
+    if let Some(handle) = writer {
+        handle
+            .join()
+            .map_err(|_| io::Error::other("request writer stopped"))??;
+    }
+    let bytes = drain
+        .join()
+        .map_err(|_| io::Error::other("response reader stopped"))??;
+    if bytes.len() as u64 > LIMIT {
+        return Err(io::Error::other("oversized machine response"));
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn endpoints_and_pins_are_explicit() {
+        let host = Machine {
+            name: "east".into(),
+            ssh: Some("build-box".into()),
+            socket: None,
+            server: None,
+        };
+        assert!(validate(std::slice::from_ref(&host)).is_ok());
+        assert!(validate(&[host.clone(), host.clone()]).is_err());
+        for raw in [
+            "0.1.2.3.4.5",
+            "12.2.1.1.1.3;",
+            "1.1.1.1.1.-4",
+            "01.1.1.2.3.4",
+            "1.2.3",
+        ] {
+            assert!(Pin::parse(raw).is_err());
+        }
+        let cmd = host
+            .command(
+                "machine-join",
+                Some(&Pin::parse("2.3.4.5.6.7").unwrap()),
+                true,
+            )
+            .unwrap();
+        let args = cmd
+            .get_args()
+            .map(|s| s.to_str().unwrap())
+            .collect::<Vec<_>>();
+        assert!(args.ends_with(&[
+            "--",
+            "build-box",
+            "kovan",
+            "-L",
+            "kovan",
+            "machine-join",
+            "2.3.4.5.6.7"
+        ]));
+    }
+}

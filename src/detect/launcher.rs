@@ -8,7 +8,7 @@ pub fn identify(_pane_pid: u32, _command: &str) -> Option<&'static str> {
 
 #[cfg(target_os = "linux")]
 pub fn identify(pane_pid: u32, command: &str) -> Option<&'static str> {
-    if pane_pid == 0 || !linux::node(command.rsplit('/').next()?) {
+    if pane_pid == 0 || !linux::supported(command.rsplit('/').next()?) {
         return None;
     }
     linux::lookup(pane_pid)
@@ -24,6 +24,10 @@ mod linux {
 
     pub(super) fn node(name: &str) -> bool {
         matches!(name, "node" | "nodejs")
+    }
+
+    pub(super) fn supported(name: &str) -> bool {
+        node(name) || matches!(name, "bash" | "-bash")
     }
 
     fn agent(name: &str) -> Option<&'static str> {
@@ -93,7 +97,7 @@ mod linux {
             && leader.pid == pane.foreground
             && leader.group == pane.foreground
             && (leader.pid == pane.pid || leader.parent == pane.pid)
-            && node(&leader.name)
+            && supported(&leader.name)
     }
 
     // Linux tracks direct children per spawning thread. A missing file
@@ -136,21 +140,48 @@ mod linux {
         matched
     }
 
+    fn only_child(parent: &Process) -> Option<Process> {
+        let processes = children(parent.pid)?
+            .into_iter()
+            .map(process)
+            .collect::<Option<Vec<_>>>()?;
+        let child = candidate(parent, &processes)?;
+        process(child.pid).filter(|now| now == child)
+    }
+
+    fn wrapped_node(parent: &Process, child: &Process) -> bool {
+        matches!(parent.name.as_str(), "bash" | "-bash")
+            && node(&child.name)
+            && child.parent == parent.pid
+            && child.group == parent.group
+            && same_terminal(parent, child)
+    }
+
     pub(super) fn lookup(pid: u32) -> Option<&'static str> {
         let pane = process(pid)?;
         let leader = process(pane.foreground)?;
         if !launcher(&pane, &leader) {
             return None;
         }
-        let ids = children(leader.pid)?;
-        let processes = ids
-            .iter()
-            .copied()
-            .map(process)
-            .collect::<Option<Vec<_>>>()?;
-        let child = candidate(&leader, &processes)?;
+        // Non-interactive bash wrappers can own the foreground process group
+        // while the Node launcher and native agent run as its descendants.
+        // Admit just this one extra hop. Never scan arbitrary descendants.
+        let wrapper = if node(&leader.name) {
+            None
+        } else {
+            let child = only_child(&leader)?;
+            if !wrapped_node(&leader, &child) {
+                return None;
+            }
+            Some(child)
+        };
+        let launch = wrapper.as_ref().unwrap_or(&leader);
+        let child = only_child(launch)?;
         let kind = agent(&child.name)?;
-        if process(child.pid)? != *child || process(leader.pid)? != leader || process(pid)? != pane
+        if process(launch.pid)? != *launch
+            || process(leader.pid)? != leader
+            || process(pid)? != pane
+            || process(child.pid)? != child
         {
             return None;
         }
@@ -183,6 +214,21 @@ mod linux {
             assert_eq!(agent("claude-code"), Some("claude"));
             assert_eq!(agent("codex-helper"), None);
             assert_eq!(agent("node"), None);
+        }
+
+        #[test]
+        fn foreground_bash_can_hold_one_node_launcher() {
+            let pane = row(10, "bash", 1, 10);
+            let leader = row(20, "bash", 10, 20);
+            assert!(launcher(&pane, &leader));
+            assert!(wrapped_node(&leader, &row(21, "node", 20, 20)));
+            assert!(!wrapped_node(&leader, &row(21, "node", 20, 21)));
+            assert!(!wrapped_node(&leader, &row(21, "node", 10, 20)));
+            assert!(!wrapped_node(&leader, &row(21, "codex", 20, 20)));
+            assert!(!wrapped_node(&leader, &row(21, "node-helper", 20, 20)));
+            let mut other = row(21, "node", 20, 20);
+            other.session += 1;
+            assert!(!wrapped_node(&leader, &other));
         }
 
         #[test]

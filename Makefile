@@ -1,3 +1,6 @@
+# Keep Make from regenerating vendored release files via its built-in .y.c rule.
+.SUFFIXES:
+
 .PHONY: all rust core test check-core integration demo check
 OUT := $(if $(CARGO_TARGET_DIR),$(abspath $(CARGO_TARGET_DIR)),$(CURDIR)/target)
 CORE := $(OUT)/core/tmux
@@ -30,6 +33,8 @@ integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" python3 tests/demo.py
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/desk.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/workflow.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/machines.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/install.sh
 
 check-core: rust
 	cargo test --locked --offline
@@ -39,6 +44,11 @@ check: core
 	cargo fmt --all --check
 	cargo clippy --offline --locked --all-targets -- -D warnings
 	$(MAKE) check-core
+
+PREFIX ?= $(HOME)/.local
+.PHONY: install
+install: rust
+	bash scripts/install.sh "$(OUT)/release/kovan" "$(PREFIX)"
 
 demo: rust
 	"$(OUT)/release/kovan" demo

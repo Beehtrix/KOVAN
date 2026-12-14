@@ -54,6 +54,10 @@ Use the GUI in a fresh terminal. When sharing a display, agree on a single perso
 
 For an optional offline detector comparison, put a separate Herdr CLI on PATH, build the release binary and run `python3 tests/compare.py /absolute/path/to/a/new-directory` from the repository root. The script alternates fresh CLI processes over example screens. These measurements include command startup and different parsing paths. They do not predict live interactive performance.
 
+## Multi-server checks
+
+[Machine scenarios](../tests/machines.sh) use independent local servers with identical pane IDs. They exercise receipt deduplication, operator acceptance, typing isolation, a session change from another client, loss of one endpoint, reconnection and stale target rejection. [Installation checks](../tests/install.sh) use a disposable prefix with spaces and verify the matching core. Neither script establishes cross-host or macOS acceptance.
+
 ## Independent feedback
 
 For each test, record the observable result before checking another reviewer's notes. Include one task that felt effortless, one step you would change and whether you would use the product daily. Separate missing functionality from a crash or focus defect. Include short reproduction steps for failures. Never include a raw journal or real agent transcript.
