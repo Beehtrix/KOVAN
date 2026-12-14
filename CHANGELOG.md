@@ -1,5 +1,12 @@
 # KOVAN changelog
 
+## 0.7.0-alpha.1
+
+- Inspect blocked, exited and finished panes together with pending handoffs in a read-only inbox.
+- Wait for named pane states with a bounded timeout and machine-readable results.
+- Hand off tasks with a note and stage, accept or cancel explicitly, and restore titles after a server restart.
+- Combine saved inboxes into a local text or standalone HTML overview.
+
 ## 0.6.0-alpha.1
 
 - A persistent pane switcher keeps a real client on the right. It groups panes and lets you filter them by group, label or state while keeping the selected pane in view.
