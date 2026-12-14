@@ -1,7 +1,7 @@
 //! Optional integrations. No host discovery and no automatic connections.
 use std::{io, process::Command};
 
-fn host_name(host: &str) -> bool {
+pub(crate) fn host_name(host: &str) -> bool {
     if host.len() > 254 {
         return false;
     }

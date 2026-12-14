@@ -37,6 +37,17 @@ enum State {
     Restored,
 }
 
+impl State {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Assigning => "assigning",
+            Self::Accepted => "accepted",
+            Self::Cancelled => "cancelled",
+            Self::Restored => "restored",
+        }
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 struct Record {
     #[serde(flatten)]
@@ -47,6 +58,8 @@ struct Record {
     updated: u64,
     target: Target,
     parent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transfer: Option<super::machines::Proposal>,
 }
 
 fn directory() -> io::Result<PathBuf> {
@@ -81,6 +94,9 @@ fn read(dir: &Path) -> io::Result<Vec<Record>> {
     }
     let rows: Vec<Record> = serde_json::from_reader(File::open(file)?)?;
     for r in &rows {
+        if let Some(t) = &r.transfer {
+            t.validate()?;
+        }
         if !valid_id(&r.item.to, '%')
             || !valid_id(&r.item.from, '%')
             || !valid_id(&r.item.id, 'h')
@@ -114,14 +130,14 @@ fn save(dir: &Path, lock: &File, rows: &[Record]) -> io::Result<()> {
     lock.sync_all()
 }
 
-fn printable(s: &str, max: usize) -> bool {
+pub(super) fn printable(s: &str, max: usize) -> bool {
     !s.trim().is_empty()
         && s.chars().count() <= max
         && !s
             .chars()
             .any(|c| c.is_control() || matches!(c,'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
 }
-fn stage(s: &str) -> bool {
+pub(super) fn stage(s: &str) -> bool {
     matches!(s, "discover" | "build" | "verify" | "decide")
 }
 
@@ -172,7 +188,13 @@ pub(super) fn pending(mux: &Mux, all: bool) -> io::Result<Vec<(String, Pending, 
                 && r.target.server == s.server
                 && (all || r.target.session_id == s.sid)
         })
-        .map(|r| (r.target.session_id, r.item, r.stage))
+        .map(|mut r| {
+            if let Some(t) = r.transfer {
+                r.item.from = format!("{}/{}", t.origin, r.item.from);
+                r.item.to = format!("{}/{}", t.destination, r.item.to);
+            }
+            (r.target.session_id, r.item, r.stage)
+        })
         .collect())
 }
 
@@ -225,14 +247,16 @@ fn show(rows: &[Record], json: bool, single: bool) -> io::Result<()> {
         writeln!(out)?;
     } else {
         for r in rows {
+            if let Some(x) = &r.transfer {
+                writeln!(
+                    out,
+                    "{} → {}  ·  request {}",
+                    x.origin, x.destination, x.request
+                )?;
+            }
             let p = &r.item;
-            let state = match r.state {
-                State::Pending => "pending",
-                State::Assigning => "assigning",
-                State::Accepted => "accepted",
-                State::Cancelled => "cancelled",
-                State::Restored => "restored",
-            };
+            let state = r.state.label();
+
             writeln!(
                 out,
                 "{}  {}  {}  {}  {} → {}  {}\n    {}",
@@ -244,6 +268,88 @@ fn show(rows: &[Record], json: bool, single: bool) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn locked(dir: &Path) -> io::Result<(File, Vec<Record>)> {
+    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    if !fs::symlink_metadata(dir)?.is_dir() {
+        return Err(io::Error::other("invalid handoff directory"));
+    }
+    let lock = File::open(dir)?;
+    lock.lock()?;
+    let rows = read(dir)?;
+    Ok((lock, rows))
+}
+
+pub(super) fn propose(
+    mux: &Mux,
+    p: super::machines::Proposal,
+    from: &str,
+    to: &str,
+    check: impl Fn() -> io::Result<()>,
+) -> io::Result<super::machines::Receipt> {
+    let dir = directory()?;
+    let (lock, mut rows) = locked(&dir)?;
+    let receipt = |r: &Record| -> io::Result<super::machines::Receipt> {
+        Ok(super::machines::Receipt {
+            request: p.request.clone(),
+            id: r.item.id.clone(),
+            to: p.to.clone(),
+            state: r.state.label().to_owned(),
+        })
+    };
+    for r in &rows {
+        if let Some(previous) = &r.transfer {
+            if previous.origin == p.origin && previous.request == p.request {
+                if previous != &p {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "request ID conflict",
+                    ));
+                }
+                return receipt(r);
+            }
+        }
+    }
+    check()?;
+    let s = scope(mux)?;
+    let (target, title) = pane(mux, &s, to)?;
+    if !title.is_empty()
+        || rows.iter().any(|r| {
+            matches!(r.state, State::Pending | State::Assigning)
+                && r.item.to == to
+                && r.target == target
+        })
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "destination already assigned",
+        ));
+    }
+    let now = lifecycle::now();
+    let item = Pending {
+        id: format!("h{}{:06}", now, rows.len() + 1),
+        session: s.name,
+        from: from.into(),
+        to: to.into(),
+        task: p.title.clone(),
+        note: p.note.clone(),
+    };
+    let row = Record {
+        item,
+        stage: p.stage.clone(),
+        state: State::Pending,
+        created: now,
+        updated: now,
+        target,
+        parent: None,
+        transfer: Some(p.clone()),
+    };
+    let result = receipt(&row)?;
+    rows.push(row);
+    check()?;
+    save(&dir, &lock, &rows)?;
+    Ok(result)
 }
 
 pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
@@ -271,13 +377,7 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
         }
         return show(&rows, json, false);
     }
-    DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
-    if !fs::symlink_metadata(&dir)?.is_dir() {
-        return Err(io::Error::other("invalid handoff directory"));
-    }
-    let lock = File::open(&dir)?;
-    lock.lock()?;
-    let mut rows = read(&dir)?;
+    let (lock, mut rows) = locked(&dir)?;
     let now = lifecycle::now();
     let id = format!("h{}{:06}", now, rows.len() + 1);
     let index = match (action, args) {
@@ -328,6 +428,7 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
                 updated: now,
                 target,
                 parent: None,
+                transfer: None,
             });
             rows.len() - 1
         }
@@ -342,6 +443,7 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
                 let to = args[1];
                 let (target, _) = pane(mux, &s, to)?;
                 let mut copy = r.clone();
+                copy.transfer = None;
                 copy.parent = Some(r.item.id.clone());
                 copy.item.id = id;
                 copy.item.session = s.name.clone();

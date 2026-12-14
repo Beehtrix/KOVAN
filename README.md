@@ -9,6 +9,8 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="docs/MASTER-GUIDE.md">Master guide</a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
   <a href="#compare-workspaces">Compare</a> ·
   <a href="#documentation">Docs</a> ·
   <a href="#take-a-tour">Demo</a> ·
@@ -31,7 +33,9 @@ You have three agents in different windows. One needs approval, one is running t
 
 ## Quick start
 
-**Trying 0.7 before the release?** Follow the [candidate checkout instructions](docs/getting-started.md#build-a-matching-pair) before building. The default branch can have an older command set.
+**0.8 candidate** · [Machine desk and setup](docs/machines.md) · [Coordination backlog](docs/BACKLOG.md)
+
+The default branch may carry an earlier version. In a new clone, switch to the review branch with `git switch queue/004-machine-desk` before building if you need these commands and the changes have not yet landed.
 
 Use a regular terminal outside tmux. You need **Rust 1.89+**, Cargo, Git, make, a C compiler, pkg-config, bison, and the libevent and ncurses development files. KOVAN builds its own tmux 3.8a client from the source snapshot in this repository.
 
@@ -56,7 +60,12 @@ The initial Cargo fetch prepares the Rust dependencies. You can skip it on a mac
 | Looking for a decision | `kovan next` | Focus the next blocked pane, then a finished pane |
 | Organizing work | `kovan board` | Open the four-column task board |
 | Reading a change | `kovan review` | Review unstaged changes to tracked files |
+| Comparing live endpoints | `kovan machines machines.toml` | See a fresh list with machine-qualified targets |
+| Keeping the machine list visible | `kovan desk --machines machines.toml` | Choose an endpoint and type into its real terminal |
+| Inspecting the optional local roster | `kovan roster` | Get a read-only view when mesh-list is installed |
 | Previewing a site | `kovan browse` | Open an optional WebKit companion on Linux |
+
+For a persistent user installation, run `make install` after the initial Cargo fetch and add `$HOME/.local/bin` to PATH. See [installation and upgrades](docs/machines.md#install) for custom prefixes. An existing different installation will not be overwritten.
 
 ## Compare workspaces
 
@@ -76,7 +85,7 @@ The initial Cargo fetch prepares the Rust dependencies. You can skip it on a mac
 | Browser and mobile control | 1 | — | 1 | 2 | 2 | 2 |
 | **Evidence coverage / 20** | **18** | **6** | **17** | **20** | **18** | **19** |
 
-**How to read it** · 14 December 2026 · Two checks per row. **2** means we found evidence for both, **1** for one, **—** for neither in the cited material. Coverage counts documented capabilities, including opt-in features. It does not rank speed or quality. KOVAN refers to the 0.7 candidate. Other columns use pinned documentation and source, plus the current Herdr product page. The cmux column combines desktop and TUI features. Comparisons are separate from [source credits](#sources-and-credits).
+**How to read it** · 14 December 2026 · Two checks per row. **2** means we found evidence for both, **1** for one, **—** for neither in the cited material. Coverage counts documented capabilities, including opt-in features. It does not rank speed or quality. KOVAN refers to the 0.7 baseline. The 0.8 candidate adds multi-server switching. We reserve the live host-management point until it passes a network trial on separate computers. Other columns use pinned documentation and source, plus the current Herdr product page. The cmux column combines desktop and TUI features. Comparisons are separate from [source credits](#sources-and-credits).
 
 [Read the 20 checks and evidence](docs/comparison.md) · [Interactive comparison](docs/compare.html) · [Run the test guide](docs/testing.md)
 
@@ -93,6 +102,8 @@ Open `docs/compare.html` from a local checkout. Select any subset of the 20 chec
 
 | I want to… | Start here |
 | --- | --- |
+| Understand product decisions | [Master guide](docs/MASTER-GUIDE.md) · [Roadmap](docs/ROADMAP.md) · [Backlog](docs/BACKLOG.md) |
+| Connect multiple servers and propose work across them | [Machine desk](docs/machines.md) |
 | Set up a terminal, navigate or recover focus | [First session](docs/getting-started.md) |
 | Coordinate different agents and review a handoff | [Operator guide](docs/workflows.md) |
 | Script a status check or export reports | [CLI and JSON reference](docs/cli.md) |
@@ -148,7 +159,7 @@ To skip Home, `kovan start` starts or resumes `main` on the `kovan` socket. A ne
 
 Already have your own tmux layout? Use `kovan open` in any window where you want the sidebar. KOVAN leaves global options alone. All windows in the same session are searchable. Selecting a window affects other clients sharing that tmux session.
 
-Start your preferred agent normally. On Linux, KOVAN can also identify an agent under a Node launcher when the foreground process is unambiguous. Node-only agent CLIs without a distinct foreground child can appear as a shell. If a wrapper hides its process name, set a pane label and provider before launching it.
+Start your preferred agent normally. On Linux, KOVAN can also recognize a single foreground Bash → Node → Codex chain. It can identify an agent under a Node launcher when the foreground process is unambiguous. Node-only agent CLIs without a distinct foreground child can appear as a shell. If a wrapper hides its process name, set a pane label and provider before launching it.
 
 ```sh
 tmux set-option -p @kovan-name reviewer
@@ -283,7 +294,7 @@ kovan remote --print build-box studio
 kovan remote build-box studio
 ```
 
-The first command prints the planned command without connecting. The second uses [OpenSSH](https://github.com/openssh/openssh-portable) to run `kovan start studio` on the host you name. Configure your SSH alias and install KOVAN with its bundled client on the remote host first. The remote host owns that session. There is no cross-host dashboard.
+The first command prints the planned command without connecting. The second uses [OpenSSH](https://github.com/openssh/openssh-portable) to run `kovan start studio` on the host you name. Configure your SSH alias and install KOVAN with its bundled client on the remote host first. The remote host owns that session. Use the [machine desk](docs/machines.md) to list explicitly configured endpoints together.
 
 ## Keyboard guide
 

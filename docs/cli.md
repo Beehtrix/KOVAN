@@ -2,7 +2,7 @@
 
 # CLI and JSON reference
 
-Run `kovan --help` for the installed command set and `kovan --version` for the executable version. The examples below target the 0.7 candidate. Brackets indicate optional arguments. Use a real value wherever an example shows an uppercase placeholder.
+Run `kovan --help` for the installed command set and `kovan --version` for the executable version. The shared commands below apply to 0.7 and 0.8. The [machine commands](machines.md) require the 0.8 candidate. Brackets indicate optional arguments. Use a real value wherever an example shows an uppercase placeholder.
 
 ## Address a server and session
 
@@ -79,6 +79,17 @@ Report from the calling pane. Valid signals are working, blocked, idle and done.
 | `restore ID %TO` | Create a new linked record and apply a saved title to an empty pane |
 
 Append `--json` last to journal commands. Mutations print one record. History prints an array, even with an ID. Stages are discover, build (default), verify and decide. A proposed source task cannot end in a semicolon. The journal contains notes. Avoid publishing its output. See [recovery](troubleshooting.md#interrupted-handoff).
+
+## Machine endpoints
+
+| Command | Effect |
+| --- | --- |
+| `machines FILE [--json]` | Read configured endpoints concurrently. JSON includes a complete flag, machine status and full target keys |
+| `desk --machines FILE [--mesh]` | Keep a single rail across endpoints. Opt into an additional read-only roster with --mesh |
+| `roster [--json]` | Read an installed mesh-list without selecting a pane |
+| `transfer FILE FROM TO --id REQUEST --note TEXT [--stage STAGE]` | Propose a title and note across endpoints. Confirm delivery through the destination receipt |
+
+[Configuration, target syntax and recovery](machines.md)
 
 ## Offline snapshots
 

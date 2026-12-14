@@ -22,6 +22,12 @@ fn core_path() -> &'static std::path::Path {
     CORE.get_or_init(|| {
         let path = std::env::current_exe().expect("cannot resolve KOVAN executable");
         let dir = path.parent().expect("KOVAN path has no directory");
+        if dir.file_name().is_some_and(|name| name == "bin") {
+            let installed = dir.parent().unwrap_or(dir).join("lib/kovan/tmux");
+            if installed.is_file() {
+                return installed;
+            }
+        }
         let direct = dir.join("core/tmux");
         if direct.is_file() {
             return direct;

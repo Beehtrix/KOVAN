@@ -1,5 +1,12 @@
 # KOVAN changelog
 
+## 0.8.0-alpha.1
+
+- Add a multi-server desk, SSH endpoint commands, an optional read-only roster and operator-approved task transfers.
+- Recognize foreground Bash → Node → Codex on Linux and handle the compact Codex composer while preserving explicit completion.
+- Add a user-prefix installer and test exact targeting when another client changes the source window.
+- Document the product decisions, rollout sequence and open coordination work.
+
 ## 0.7.0-alpha.1
 
 - Inspect blocked, exited and finished panes together with pending handoffs in a read-only inbox.
