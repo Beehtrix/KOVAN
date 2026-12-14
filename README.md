@@ -9,6 +9,8 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="#compare-workspaces">Compare</a> ·
+  <a href="#documentation">Docs</a> ·
   <a href="#take-a-tour">Demo</a> ·
   <a href="#the-workspace">Workspace</a> ·
   <a href="#hand-work-to-another-pane">Handoffs</a> ·
@@ -28,6 +30,8 @@ You have three agents in different windows. One needs approval, one is running t
 *Home works with ordinary shells. This capture uses two isolated test sessions and sample agent states.*
 
 ## Quick start
+
+**Trying 0.7 before the release?** Follow the [candidate checkout instructions](docs/getting-started.md#build-a-matching-pair) before building. The default branch can have an older command set.
 
 Use a regular terminal outside tmux. You need **Rust 1.89+**, Cargo, Git, make, a C compiler, pkg-config, bison, and the libevent and ncurses development files. KOVAN builds its own tmux 3.8a client from the source snapshot in this repository.
 
@@ -53,6 +57,49 @@ The initial Cargo fetch prepares the Rust dependencies. You can skip it on a mac
 | Organizing work | `kovan board` | Open the four-column task board |
 | Reading a change | `kovan review` | Review unstaged changes to tracked files |
 | Previewing a site | `kovan browse` | Open an optional WebKit companion on Linux |
+
+## Compare workspaces
+
+**Which tool fits your day?** If you already keep agents in tmux, KOVAN adds a persistent navigator, an attention inbox and operator-approved task transfers. For a phone client or a live view of several machines, start with the last three rows.
+
+| Workflow | KOVAN 0.7 | tmux | Herdr | Orca | cmux | T3 Code |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Terminal splits and navigation | 2 | 1 | 2 | 2 | 2 | 2 |
+| Agent activity and approvals | 2 | — | 2 | 2 | 2 | 2 |
+| Completion and attention | 2 | — | 2 | 2 | 2 | 2 |
+| Named work and groups | 2 | 2 | 2 | 2 | 2 | 2 |
+| Task handoff and saved context | 2 | — | 2 | 2 | 1 | 2 |
+| Local diff and pull requests | 2 | — | — | 2 | 1 | 2 |
+| Structured status and timed waits | 2 | 1 | 2 | 2 | 2 | 1 |
+| Remote access and host management | 1 | 1 | 2 | 2 | 2 | 2 |
+| Reconnect and restart recovery | 2 | 1 | 2 | 2 | 2 | 2 |
+| Browser and mobile control | 1 | — | 1 | 2 | 2 | 2 |
+| **Evidence coverage / 20** | **18** | **6** | **17** | **20** | **18** | **19** |
+
+**How to read it** · 14 December 2026 · Two checks per row. **2** means we found evidence for both, **1** for one, **—** for neither in the cited material. Coverage counts documented capabilities, including opt-in features. It does not rank speed or quality. KOVAN refers to the 0.7 candidate. Other columns use pinned documentation and source, plus the current Herdr product page. The cmux column combines desktop and TUI features. Comparisons are separate from [source credits](#sources-and-credits).
+
+[Read the 20 checks and evidence](docs/comparison.md) · [Interactive comparison](docs/compare.html) · [Run the test guide](docs/testing.md)
+
+<details>
+<summary>Preview the offline comparison</summary>
+
+![Six workspace scores, with independent filters for terminal focus, team review and remote work.](docs/comparison.png)
+
+Open `docs/compare.html` from a local checkout. Select any subset of the 20 checks to recalculate the totals in your browser. The file needs no web server.
+
+</details>
+
+## Documentation
+
+| I want to… | Start here |
+| --- | --- |
+| Set up a terminal, navigate or recover focus | [First session](docs/getting-started.md) |
+| Coordinate different agents and review a handoff | [Operator guide](docs/workflows.md) |
+| Script a status check or export reports | [CLI and JSON reference](docs/cli.md) |
+| Understand detection, storage and trust boundaries | [Architecture and data](docs/architecture.md) |
+| Diagnose a missing pane or a failed connection | [Troubleshooting](docs/troubleshooting.md) |
+| Reproduce the checks and give usability feedback | [Validation guide](docs/testing.md) |
+| Develop a change or report a concern | [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) |
 
 ## Take a tour
 

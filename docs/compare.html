@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Compare six agent workspaces · KOVAN</title>
+<style>
+*{box-sizing:border-box}
+:root{--paper:#12171f;--line:#313a47;--muted:#b5bfd0;--gold:#ffd271;--green:#95e6c3}
+body{margin:0;background:#0c1016;color:#f2f4f7;font:16px/1.55 system-ui,sans-serif}
+main{max-width:1190px;margin:auto;padding:42px 28px}
+header,nav,.name,.foot{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.name,.foot{justify-content:space-between}
+header{font:600 13px monospace;color:var(--muted)}
+header b{color:var(--gold);letter-spacing:.15em}
+h1{font-size:clamp(32px,5vw,56px);letter-spacing:-.05em;line-height:1.08;margin:42px 0 12px}
+p{color:var(--muted);margin:8px 0;max-width:82ch}
+nav{margin:26px 0 16px;gap:8px}
+button,a{font:inherit;color:inherit}
+button{padding:8px 14px;background:var(--paper);border:1px solid #454f60;border-radius:10px;cursor:pointer}
+button:hover,button[aria-pressed=true]{color:var(--gold);border-color:var(--gold)}
+:focus-visible{outline:3px solid var(--gold);outline-offset:4px}
+#cards{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.card{border:1px solid var(--line);background:var(--paper);border-radius:14px;padding:16px 18px}
+.name{font-weight:650;font-size:17px}
+.name span{font:600 16px monospace;color:var(--green)}
+.track{height:6px;background:#303947;border-radius:4px;margin-top:16px}
+.track div{height:100%;border-radius:inherit;background:var(--green)}
+#summary{font:14px monospace;margin:20px 0;color:var(--gold)}
+table{border-spacing:0;table-layout:fixed;width:100%;font-size:14px}
+th,td{text-align:center;padding:14px 4px;border-bottom:1px solid var(--line)}
+th:first-child{width:44%;text-align:left;font-weight:500}
+thead th{position:sticky;top:0;background:#1b2330;z-index:1}
+tr th:first-child{padding-left:12px}
+tr.selected th:first-child{color:var(--gold)}
+tbody tr:hover{background:var(--paper)}
+label{display:flex;gap:10px;align-items:baseline;cursor:pointer}
+input{accent-color:var(--gold);flex-shrink:0;margin:0}
+td{color:var(--muted)}
+.y{color:var(--green);font-weight:650}
+small{color:var(--muted);display:block;font-weight:400}
+.foot{margin-top:30px;color:var(--muted);font-size:14px}
+@media(max-width:800px){
+ main{padding:24px 16px}
+ #cards{grid-template-columns:repeat(2,1fr)}
+ .card{padding:12px}
+ .name{font-size:15px;gap:4px}
+ thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ table,tbody{display:block}
+ tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--line);padding:10px 0}
+ tbody th:first-child{grid-column:1/-1;width:auto;border:0;padding:6px 0;font-size:15px}
+ td{border:0;padding:6px 0;font-size:14px}
+ td::before{display:block;content:attr(data-product);color:var(--muted);font-size:12px;font-weight:400}
+}
+@media(max-width:510px){.name{align-items:flex-start;flex-direction:column}.track{margin-top:9px}}
+</style>
+</head>
+<body><main>
+<header><b>KOVAN / FIELD GUIDE</b><span>14 DEC 2026 · OFFLINE</span></header>
+<h1>Which tools fit your work?</h1>
+<p>Choose the checks you care about. Each selected check with supporting evidence earns one point.</p>
+<nav aria-label="Check presets">
+<button data-preset="all" aria-pressed="true">All checks</button>
+<button data-preset="desk" aria-pressed="false">Terminal focus</button>
+<button data-preset="team" aria-pressed="false">Team review</button>
+<button data-preset="remote" aria-pressed="false">Remote work</button>
+<button data-preset="none" aria-pressed="false">Clear</button>
+</nav>
+<section id="cards" aria-label="Coverage"></section>
+<p id="summary" role="status"></p>
+<p>Yes = evidence found. A dash means this check was not established in the selected sources. Coverage is independent of quality or speed. cmux includes desktop and TUI features.</p>
+<noscript>Open comparison.md for the full matrix without JavaScript.</noscript>
+<table aria-label="Selectable feature checks"><thead><tr id="head"><th scope="col">Check</th></tr></thead><tbody id="body"></tbody></table>
+<div class="foot"><span>Local file · no telemetry · selections reset on reload</span>
+<a href="comparison.md">Sources and scoring</a><a href="index.html">Try the KOVAN tour</a></div>
+</main>
+<script id="rubric" type="application/json">{"names":["KOVAN 0.7","tmux","Herdr","Orca","cmux","T3 Code"],"checks":[["Terminal","Split an interactive terminal","Keep a persistent navigator visible while typing"],["Activity","Distinguish working from ready","Show that a person needs to answer or approve"],["Attention","Signal completion or a notification","Filter, acknowledge or focus outstanding items"],["Organization","Associate named work with a pane or agent","Organize work manually into groups or projects"],["Handoff","Explicitly pass a task between agents or their panes","Retain useful task context after the process exits"],["Review","Inspect local code changes","Review or create a pull request"],["Automation","Read structured status from a CLI or API","Wait for a named state with an explicit timeout"],["Remote","Attach to work on a remote host","Manage multiple connected machines together"],["Continuity","Return to retained work after disconnecting","Recover stored work after a server restart"],["Interfaces","Use a web UI or integrated browser companion","Interact with an agent through a mobile client"]],"evidence":[["AB","AB","AB","AB","AB","AB","AB","A","AB","A"],["A","-","-","AB","-","-","A","A","A","-"],["AB","AB","AB","AB","AB","-","AB","AB","AB","B"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","AB"],["AB","AB","AB","AB","B","A","AB","AB","AB","AB"],["AB","AB","AB","AB","AB","AB","A","AB","AB","AB"]]}</script>
+<script>
+'use strict';
+const {names,checks,evidence}=JSON.parse(document.querySelector('#rubric').textContent);
+const el=(tag,parent,text='')=>{
+  const node=document.createElement(tag);
+  node.textContent=text;
+  parent.append(node);
+  return node;
+};
+const cards=names.map(name=>{
+  el('th',document.querySelector('#head'),name).scope='col';
+  const card=el('div',document.querySelector('#cards'));
+  card.className='card';
+  const label=el('div',card,name);
+  label.className='name';
+  const score=el('span',label);
+  const track=el('div',card);
+  track.className='track';
+  return {score,bar:el('div',track)};
+});
+const rows=[];
+checks.forEach(([category,a,b],group)=>{
+  [a,b].forEach((title,index)=>{
+    const row=el('tr',document.querySelector('#body'));
+    const th=el('th',row);
+    th.scope='row';
+    const label=el('label',th);
+    const box=el('input',label);
+    box.type='checkbox';
+    const detail=el('span',label);
+    const code=index?'B':'A';
+    el('small',detail,category+' · '+code);
+    el('span',detail,title);
+    const values=names.map((name,n)=>{
+      const yes=evidence[n][group].includes(code);
+      const cell=el('td',row,yes?'Yes':'—');
+      cell.dataset.product=name;
+      if(yes)cell.className='y';
+      return Number(yes);
+    });
+    rows.push({group,row,box,values});
+    box.addEventListener('change',()=>render('custom'));
+  });
+});
+const presets={all:checks.map((_,i)=>i),desk:[0,1,2,6],team:[1,2,3,4,5],remote:[7,8,9],none:[]};
+const buttons=document.querySelectorAll('[data-preset]');
+function render(key){
+  const filtered=rows.filter(r=>r.box.checked);
+  rows.forEach(r=>r.row.classList.toggle('selected',r.box.checked));
+  cards.forEach((card,n)=>{
+    const total=filtered.reduce((sum,r)=>sum+r.values[n],0);
+    card.score.textContent=filtered.length?total+' / '+filtered.length:'—';
+    card.bar.style.width=(filtered.length?total/filtered.length*100:0)+'%';
+  });
+  document.querySelector('#summary').textContent=filtered.length+' of '+rows.length+' checks selected';
+  buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.preset===key)));
+}
+function selectChecks(key){
+  rows.forEach(r=>r.box.checked=presets[key].includes(r.group));
+  render(key);
+}
+buttons.forEach(b=>b.addEventListener('click',()=>selectChecks(b.dataset.preset)));
+selectChecks('all');
+</script></body></html>
