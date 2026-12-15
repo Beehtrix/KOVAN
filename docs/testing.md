@@ -37,7 +37,7 @@ Use the GUI in a fresh terminal. When sharing a display, agree on a single perso
 | Launch `kovan demo` | Three examples, no provider login |
 | Press Enter in the first example | Its status changes and other examples remain visible |
 | Tab, then **n** | Attention filter changes the visible set |
-| Clear filters, type **/api**, Enter twice | The test example receives focus |
+| Clear filters, type **/api**, Enter once | The test example receives focus |
 | Click a different example | Active pane follows the click |
 | Open and dismiss help in the sidebar | Focus and selection remain understandable |
 | Enlarge, shrink and reset the font | Text changes without changing a global profile |
@@ -61,3 +61,13 @@ For an optional offline detector comparison, put a separate Herdr CLI on PATH, b
 ## Independent feedback
 
 For each test, record the observable result before checking another reviewer's notes. Include one task that felt effortless, one step you would change and whether you would use the product daily. Separate missing functionality from a crash or focus defect. Include short reproduction steps for failures. Never include a raw journal or real agent transcript.
+
+## Coordination acceptance
+
+Run `make test` and `make check` with the bundled tmux. [Flow](flow.md) tests use a private server and an explicitly labeled example composer. They cover stale observations, paused workers, retries, concurrent starts, two-way questions and result review. To repeat the separate 100-pair [contention test](../tests/flow_race.py) after a release build, run
+
+```sh
+PATH="$PWD/target/core:$PATH" KOVAN_BIN="$PWD/target/release/kovan" python3 -IB tests/flow_race.py
+```
+
+The optional [two-computer test](network-test.md) requires dedicated disposable terminals. For the interactive Flow desk, open a task, check that the mail cursor stays unchanged, add an event from another shell, and verify the thread updates. Return with Esc, switch columns with Tab, resize to 39×9, quit with q and compare terminal settings before and after.

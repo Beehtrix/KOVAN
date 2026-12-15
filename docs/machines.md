@@ -1,12 +1,12 @@
 [Master guide](MASTER-GUIDE.md) / [Roadmap](ROADMAP.md) / [CLI](cli.md)
 
-# Live machine desk · 0.8 candidate
+# Live machine desk · 0.9 candidate
 
 Keep the left rail visible while opening a real interactive terminal on the right. A configuration lists the only endpoints KOVAN should query. Polling starts when you explicitly open the desk or run a machine inventory. No model API, always-on KOVAN service or account is required.
 
 ## Install
 
-Use the [build prerequisites](getting-started.md#build-a-matching-pair) in a checkout containing the 0.8 candidate. Run from a regular shell outside tmux.
+Use the [build prerequisites](getting-started.md#build-a-matching-pair) in a checkout containing the 0.9 candidate. Run from a regular shell outside tmux.
 
 ```sh
 cargo fetch --locked
@@ -15,7 +15,7 @@ export PATH="$HOME/.local/bin:$PATH"
 kovan --version
 ```
 
-The default user prefix is `~/.local`. To install alongside another version, run `make install PREFIX="$HOME/.local/kovan-08"` and put that prefix's bin directory on PATH. Keep the executable in `bin/kovan` and the matching tmux binary in `lib/kovan/tmux`. The installer refuses an unrelated or different file and accepts an identical pair. No shell startup file is changed.
+The default user prefix is `~/.local`. To install alongside another version, run `make install PREFIX="$HOME/.local/kovan-09"` and put that prefix's bin directory on PATH. Keep the executable in `bin/kovan` and the matching tmux binary in `lib/kovan/tmux`. The installer refuses an unrelated or different file and accepts an identical pair. No shell startup file is changed.
 
 ## Start locally
 
@@ -93,3 +93,9 @@ With an existing local `mesh-list` CLI on PATH, run `kovan roster --json` or `ko
 - Inventory reads have a time budget. A failed route can mean network loss, unsupported protocol, missing binary or absent server. Treat it as unavailable, not as a dead agent.
 - `fleet` combines saved inbox files. It never updates them. The live command is `machines FILE`.
 - Existing attached clients can see window selection changes on a shared source session. Review [data handling](architecture.md) before sharing a workstation or exporting results.
+
+## Remote installation paths
+
+When the SSH login does not have the user prefix on PATH, set `program = "/opt/tools/bin/kovan"` in that machine's trusted configuration. This optional field is restricted to an absolute path ending in `/kovan`, with ASCII letters, digits, underscores, hyphens, periods and slashes. Dot path components are refused. Keep the matching tmux binary under the same prefix. User task content is carried on standard input.
+
+[Network validation](network-test.md) · [Remote project coordination](flow.md#one-coordinator-from-another-desktop)

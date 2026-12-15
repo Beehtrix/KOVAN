@@ -1,4 +1,4 @@
-//! Local, read-only pane list. Only a deliberate click or Enter requests focus.
+//! Local, read-only pane list. Only a click, Enter or Tab requests focus.
 use crate::zoom;
 use std::io::{self, Write};
 use std::sync::{
@@ -149,6 +149,9 @@ struct List {
     top: usize,
     error: Option<String>,
     resume_id: Option<String>,
+    // Remember the last observed focus only to keep the selection aligned.
+    last_active: Option<String>,
+    zoom_hint: bool,
     query: String,
     editing: bool,
     help: bool,
@@ -161,6 +164,7 @@ enum Action {
     Redraw,
     Quit,
     Focus,
+    Previous,
     Refresh,
 }
 
@@ -176,6 +180,7 @@ impl List {
         if !self.rows.is_empty() {
             self.history = std::mem::take(&mut self.rows);
         }
+        self.last_active = None;
         self.visible.clear();
         self.selected = 0;
         self.error = Some(message);
@@ -190,6 +195,23 @@ impl List {
         };
         if let Some(row) = self.current() {
             self.resume_id = Some(row.id.clone());
+        }
+        // Follow a real focus change, without undoing manual navigation
+        // when the next background snapshot still shows the same pane.
+        if let Some(active) = rows.iter().find(|r| r.active) {
+            if self.last_active.as_ref() != Some(&active.id)
+                && !self.editing
+                && !self.needs_you
+                && self.query.is_empty()
+            {
+                self.resume_id = Some(active.id.clone());
+            }
+            self.last_active = Some(active.id.clone());
+        } else if !rows
+            .iter()
+            .any(|r| Some(&r.id) == self.last_active.as_ref())
+        {
+            self.last_active = None;
         }
         self.unseen.retain(|id| {
             rows.iter().any(|r| {
@@ -265,7 +287,7 @@ impl List {
         if k.code == Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
             return Action::Quit;
         }
-        if k.kind == KeyEventKind::Repeat && matches!(k.code, Enter | Esc) {
+        if k.kind == KeyEventKind::Repeat && matches!(k.code, Enter | Esc | Tab) {
             return Action::Redraw;
         }
         if self.help {
@@ -278,8 +300,11 @@ impl List {
         }
         // A failed focus can temporarily cover the only available row.
         // Dismiss it before accepting another focus attempt.
-        if !self.rows.is_empty() && self.error.take().is_some() && k.code == Enter {
+        if !self.rows.is_empty() && self.error.take().is_some() && matches!(k.code, Enter | Tab) {
             return Action::Redraw;
+        }
+        if k.code == Tab {
+            return Action::Previous;
         }
         if self.editing || (k.code == Esc && !self.query.is_empty()) {
             if let Some(row) = self.current() {
@@ -290,7 +315,13 @@ impl List {
                     self.query.clear();
                     self.editing = false;
                 }
-                Enter => self.editing = false,
+                Enter => {
+                    if self.current().is_some() {
+                        self.editing = false;
+                        return Action::Focus;
+                    }
+                    return Action::Redraw;
+                }
                 Backspace => {
                     self.query.pop();
                 }
@@ -474,7 +505,7 @@ impl List {
                     let row = &self.rows[self.visible[position]];
                     let selected = current.is_some_and(|r| r.window == row.window);
                     let bg = if selected { SLATE } else { NIGHT };
-                    put(if row.active { " ▸ " } else { "   " }, 3, GOLD, bg, true)?;
+                    put(if row.active { " ▸ " } else { "   " }, 3, BLUE, bg, true)?;
                     put(
                         &row.window,
                         w,
@@ -498,7 +529,12 @@ impl List {
                     NIGHT,
                     true,
                 )?;
-                put(&"─".repeat(w), w, 238, NIGHT, false)?;
+                if w >= heading.len() + 16 {
+                    put("▌pick  ", 7, GOLD, NIGHT, false)?;
+                    put("▸focus", w, BLUE, NIGHT, false)?;
+                } else {
+                    put(&"─".repeat(w), w, 238, NIGHT, false)?;
+                }
             } else if y < first + page {
                 let i = self.top + y - first;
                 if let Some(&r) = self.visible.get(i) {
@@ -517,7 +553,7 @@ impl List {
                         put(&label[..3], 4, color, bg, true)?;
                         put(&row.name, w, INK, bg, selected)?;
                     } else {
-                        put(active, 1, GOLD, bg, true)?;
+                        put(active, 1, BLUE, bg, true)?;
                         put(
                             &row.name,
                             w - 11,
@@ -548,8 +584,10 @@ impl List {
                     put("", w, MUTED, NIGHT, false)?;
                 }
             } else {
-                let hint = if self.editing {
-                    " Enter apply   Esc clear"
+                let hint = if self.zoom_hint {
+                    zoom::HINT
+                } else if self.editing {
+                    " Enter focus   Esc clear"
                 } else if w < 25 {
                     " / Find   ? Keys"
                 } else {
@@ -575,14 +613,16 @@ const HELP: &[(&str, &str)] = &[
     (" r", "Refresh now"),
     (" Click", "Focus pane"),
     (" Scroll", "Select pane"),
+    (" ▌", "Cursor"),
     (" ▸", "Active pane"),
-    (" + - =", "Text size / reset"),
+    (" Tab", "Previous pane"),
+    (" + - =", "Zoom / reset"),
     (" q", "Quit sidebar"),
 ];
 
 enum Update {
     Input(Event),
-    Rows(io::Result<Vec<Row>>),
+    Rows(Instant, io::Result<Vec<Row>>),
 }
 
 // Only one thread reads crossterm. A timeout bounds cancellation, not
@@ -660,7 +700,7 @@ impl Updates {
             move || {
                 while !stop.load(Ordering::Acquire) {
                     let start = Instant::now();
-                    if send.send(Ok(Update::Rows(refresh()))).is_err() {
+                    if send.send(Ok(Update::Rows(start, refresh()))).is_err() {
                         break;
                     }
                     if let Err(mpsc::RecvTimeoutError::Disconnected) =
@@ -687,7 +727,9 @@ impl Updates {
         let events = self.events.as_ref().expect("active event receiver");
         loop {
             match events.recv_timeout(Duration::from_secs(2)) {
-                Ok(Ok(Update::Rows(_))) if self.input.as_ref().is_some_and(|t| t.is_finished()) => {
+                Ok(Ok(Update::Rows(..)))
+                    if self.input.as_ref().is_some_and(|t| t.is_finished()) =>
+                {
                     return Err(io::Error::other("Input stopped"))
                 }
                 Ok(Ok(Update::Input(_))) if self.scan.as_ref().is_some_and(|t| t.is_finished()) => {
@@ -727,9 +769,30 @@ impl Drop for Updates {
     }
 }
 
+/// Only the current window's focused sidebar can return to a target.
+/// Never infer a previous terminal from the cursor or a cross-window scan.
+pub fn previous(rows: &str, sidebar: &str) -> io::Result<String> {
+    let mut focused = false;
+    let mut previous = None;
+    for line in rows.lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        match fields.as_slice() {
+            [id, "1", "1", _, "0", "1"] if *id == sidebar => focused = true,
+            [id, "1", "0", "1", "0", "0"] if previous.is_none() => previous = Some(*id),
+            [_, "1", "0", "0", _, _] => {}
+            _ => return Err(io::Error::other("No previous pane")),
+        }
+    }
+    previous
+        .filter(|id| focused && *id != sidebar)
+        .map(str::to_owned)
+        .ok_or_else(|| io::Error::other("No previous pane"))
+}
+
 pub fn run(
     refresh: impl FnMut() -> io::Result<Vec<Row>> + Send + 'static,
     mut focus: impl FnMut(&str) -> io::Result<()>,
+    mut previous: impl FnMut() -> io::Result<String>,
     mut on_resize: impl FnMut(),
     register_wake: impl FnOnce(mpsc::SyncSender<()>) -> crate::watch::Watch,
 ) -> io::Result<()> {
@@ -738,6 +801,7 @@ pub fn run(
     let _guard = Screen;
     execute!(output, EnterAlternateScreen, Hide, EnableMouseCapture)?;
     let mut list = List::default();
+    let mut activated = None;
     let updates = Updates::start(refresh, read_input)?;
     let wake = &updates.wake;
     let _watch = register_wake(wake.clone());
@@ -760,7 +824,9 @@ pub fn run(
         }
         let input = match updates.next()? {
             Update::Input(input) => input,
-            Update::Rows(result) => {
+            // A scan begun before the last successful focus can arrive late.
+            Update::Rows(started, _) if activated.is_some_and(|at| started < at) => continue,
+            Update::Rows(_, result) => {
                 match result {
                     Ok(rows) => list.replace(rows),
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(()),
@@ -770,10 +836,12 @@ pub fn run(
                 continue;
             }
         };
-        if !list.help && !list.editing && zoom::available() {
+        list.zoom_hint = false;
+        if !list.help && !list.editing {
             let change = match input {
                 Event::Mouse(m)
-                    if m.row == 0
+                    if zoom::available()
+                        && m.row == 0
                         && m.kind == MouseEventKind::Down(MouseButton::Left)
                         && l.first >= 3
                         && l.width >= 25 =>
@@ -792,7 +860,7 @@ pub fn run(
                 _ => None,
             };
             if let Some(change) = change {
-                list.error = zoom::apply(change).err().map(|_| zoom::HINT.to_owned());
+                list.zoom_hint = zoom::apply(change).is_err();
                 dirty = true;
                 continue;
             }
@@ -804,6 +872,7 @@ pub fn run(
                 last.clear();
                 Action::Redraw
             }
+            Event::Key(k) if k.code == KeyCode::Enter && l.first == 0 && list.editing => continue,
             Event::Key(k) if k.kind != KeyEventKind::Release => list.key(k, l.page),
             Event::Mouse(m)
                 if !matches!(
@@ -821,20 +890,39 @@ pub fn run(
             Action::Refresh => {
                 let _ = wake.try_send(());
             }
-            Action::Focus => {
-                if l.first == 0 && list.editing {
-                    continue;
-                }
-                if let Some(row) = list.current() {
-                    let id = row.id.clone();
-                    list.error = focus(&id).err().map(|err| format!("Focus: {err}"));
-                    if list.error.is_none() {
-                        list.unseen.remove(&id);
-                        list.resume_id = Some(id);
-                        list.filter();
+            Action::Focus | Action::Previous => {
+                let returning = matches!(action, Action::Previous);
+                let id = if returning {
+                    match previous() {
+                        Ok(id) if list.rows.iter().any(|r| r.id == id) => id,
+                        _ => {
+                            list.error = Some("Choose a pane with Enter".into());
+                            let _ = wake.try_send(());
+                            continue;
+                        }
                     }
-                    let _ = wake.try_send(());
+                } else if let Some(row) = list.current() {
+                    row.id.clone()
+                } else {
+                    continue;
+                };
+                list.error = focus(&id).err().map(|err| format!("Focus: {err}"));
+                if list.error.is_none() {
+                    activated = Some(Instant::now());
+                    list.last_active = Some(id.clone());
+                    for row in &mut list.rows {
+                        row.active = row.id == id;
+                    }
+                    if returning {
+                        list.query.clear();
+                        list.needs_you = false;
+                    }
+                    list.editing = false;
+                    list.unseen.remove(&id);
+                    list.resume_id = Some(id);
+                    list.filter();
                 }
+                let _ = wake.try_send(());
             }
             Action::Redraw => {}
         }
@@ -886,7 +974,7 @@ mod tests {
             .unwrap();
         assert!(matches!(message,Update::Input(Event::Key(k)) if k.code==Down));
         release.send(()).unwrap();
-        assert!(matches!(updates.next().unwrap(), Update::Rows(Ok(_))));
+        assert!(matches!(updates.next().unwrap(), Update::Rows(_, Ok(_))));
     }
 
     #[test]
@@ -936,8 +1024,9 @@ mod tests {
         assert_eq!(list.visible, vec![1]);
         key(&mut list, Char('q'));
         assert!(list.visible.is_empty());
-        key(&mut list, Backspace);
         assert!(matches!(key(&mut list, Enter), Action::Redraw));
+        assert!(list.editing);
+        key(&mut list, Backspace);
         assert!(matches!(key(&mut list, Enter), Action::Focus));
         key(&mut list, Esc);
         assert_eq!(list.current().unwrap().id, "%2");
@@ -956,6 +1045,8 @@ mod tests {
             row("%2", "blocked", false),
             row("%3", "down", false),
         ]);
+        assert_eq!(list.selected, 0);
+        key(&mut list, Char('a'));
         assert_eq!(list.selected, 1);
         key(&mut list, Char('a'));
         assert_eq!(list.selected, 2);
@@ -1095,7 +1186,28 @@ mod tests {
     }
 
     #[test]
-    fn cursor_follows_identity_across_reordering_and_resize() {
+    fn tab_never_substitutes_another_pane_and_help_fits() {
+        use unicode_width::UnicodeWidthStr;
+        for &(key, label) in HELP {
+            assert!(key.width() <= 10 && label.width() <= 16, "{key} {label}");
+        }
+        let mut list = List::default();
+        list.replace(vec![row("%1", "idle", true), row("%2", "working", false)]);
+        key(&mut list, Down);
+        list.replace(vec![row("%1", "idle", true), row("%2", "working", false)]);
+        assert_eq!(list.current().unwrap().id, "%2");
+        list.replace(vec![row("%1", "idle", false), row("%2", "working", false)]);
+        assert!(matches!(key(&mut list, Tab), Action::Previous));
+        let rows = "%3 1 1 0 0 1\n%1 1 0 1 0 0\n%2 1 0 0 0 0";
+        assert_eq!(previous(rows, "%3").unwrap(), "%1");
+        assert!(previous(rows, "%2").is_err());
+        assert!(previous(&rows.replace("%1 1", "%1 0"), "%3").is_err());
+        assert!(previous(&rows.replace("1 0 1 0 0", "1 0 1 1 0"), "%3").is_err());
+        assert!(previous(&rows.replace("%2 1 0 0", "%2 1 0 1"), "%3").is_err());
+    }
+
+    #[test]
+    fn cursor_follows_new_focus_across_reordering_and_resize() {
         let mut list = List::default();
         list.replace(vec![row("%1", "idle", false), row("%2", "working", true)]);
         list.draw(&mut Vec::new(), Layout::new(9, 1)).unwrap();
@@ -1105,7 +1217,7 @@ mod tests {
             list.draw(&mut Vec::new(), Layout::new(lines, lines))
                 .unwrap();
         }
-        assert_eq!((list.top, list.selected), (0, 0));
+        assert_eq!((list.top, list.selected), (0, 1));
         let l = Layout::new(32, 24);
         assert!(matches!(
             list.mouse(MouseEventKind::Down(MouseButton::Left), l.first + 1, l),

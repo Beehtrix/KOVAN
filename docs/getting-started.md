@@ -18,8 +18,6 @@ kovan --version
 ./target/core/tmux -V
 ```
 
-For the exact 0.7 candidate before it lands on the default branch, fetch the [workflow PR](https://github.com/umitkacar/KOVAN/pull/2) in the new clone **before** the build. Run `git fetch origin refs/pull/2/head` and `git switch --detach 805ff94b24e031951c8f044e561b84165115845d`. This pins the example commands to the reviewed version. Skip that step when using a newer release.
-
 The initial fetch may use the network. After that, Make uses cached crates and the bundled tmux source. If you set `CARGO_TARGET_DIR`, replace `target` in the paths above with that directory. Keep the actual executables together with this layout when moving them.
 
 ```text
@@ -32,7 +30,7 @@ target/
 
 1. Run `kovan demo`. The three examples start in their own session. Do not put real work in it.
 2. In the example pane press **Enter** once. The example state changes. Press **Tab** to enter the sidebar.
-3. Type **/api** and press **Enter** to apply the filter. Press **Enter** again to focus the test pane.
+3. Type **/api** and press **Enter** once to focus the selected test pane. In the sidebar, **Tab** returns to the last active terminal without opening a different selection.
 4. From a second shell with the same PATH, run `kovan -L kovan-demo -t demo inbox`. Look for blocked or finished examples. This command leaves keyboard focus alone.
 5. Press **q** in an example to close the demonstration. In the sidebar **q** closes only that sidebar.
 

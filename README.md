@@ -33,9 +33,9 @@ You have three agents in different windows. One needs approval, one is running t
 
 ## Quick start
 
-**0.8 candidate** · [Machine desk and setup](docs/machines.md) · [Coordination backlog](docs/BACKLOG.md)
+**0.9 desktop candidate** · [Task coordination](docs/flow.md) · [Machine desk and setup](docs/machines.md) · [Coordination backlog](docs/BACKLOG.md)
 
-The default branch may carry an earlier version. In a new clone, switch to the review branch with `git switch queue/004-machine-desk` before building if you need these commands and the changes have not yet landed.
+Use this candidate's checkout for the commands below. Check the installed version with `kovan --version`. The desktop works without a hosted account or a team service.
 
 Use a regular terminal outside tmux. You need **Rust 1.89+**, Cargo, Git, make, a C compiler, pkg-config, bison, and the libevent and ncurses development files. KOVAN builds its own tmux 3.8a client from the source snapshot in this repository.
 
@@ -58,6 +58,7 @@ The initial Cargo fetch prepares the Rust dependencies. You can skip it on a mac
 | Starting a project | `kovan start studio` | Create or return to a named workspace |
 | Checking activity | `kovan list` | Read the current session as JSON |
 | Looking for a decision | `kovan next` | Focus the next blocked pane, then a finished pane |
+| Following a task | `kovan -L kovan flow studio desk` | See eligible workers, unread events and task threads in one [live view](docs/flow.md) |
 | Organizing work | `kovan board` | Open the four-column task board |
 | Reading a change | `kovan review` | Review unstaged changes to tracked files |
 | Comparing live endpoints | `kovan machines machines.toml` | See a fresh list with machine-qualified targets |
@@ -69,7 +70,25 @@ For a persistent user installation, run `make install` after the initial Cargo f
 
 ## Compare workspaces
 
-**Which tool fits your day?** If you already keep agents in tmux, KOVAN adds a persistent navigator, an attention inbox and operator-approved task transfers. For a phone client or a live view of several machines, start with the last three rows.
+**KOVAN, Orca and T3 Code cover all 19 desktop checks.** These scores measure documented features. The comparison includes a two-computer test of KOVAN. We have not established a head-to-head performance lead.
+
+| Desktop workspace | Checks met | What to try |
+| --- | ---: | --- |
+| **KOVAN 0.9** | **19 / 19** | Switch machines without losing the rail. Follow a [task thread](docs/flow.md) from receipt to a recorded review. |
+| Orca | 19 / 19 | Coordinate workers and review changes across remote workspaces. |
+| T3 Code | 19 / 19 | Delegate within threads and wait for child work to settle. |
+| cmux | 18 / 19 | Navigate unread notifications and linked agents. |
+| Herdr | 16 / 19 | Manage persistent terminals across saved hosts. |
+| tmux | 8 / 19 | Split terminals, monitor activity and reconnect. |
+
+[Current evidence and measurements](docs/competition.md) · [Choose your own checks](docs/compare.html) · [Network test](docs/network-test.md)
+
+The desktop view excludes mobile interaction for every project. The original 20-check view remains available below. In a Linux trial on two computers with three identically numbered panes, **5 of 5** test markers reached only the intended pane. A remote application endpoint was temporarily unavailable while SSH stayed connected.
+
+![Desktop comparison showing the six first-party workspaces and interactive check filters](docs/desktop-comparison.png)
+
+<details>
+<summary>Historical 20-check comparison · 14 December 2026</summary>
 
 | Workflow | KOVAN 0.7 | tmux | Herdr | Orca | cmux | T3 Code |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -85,16 +104,9 @@ For a persistent user installation, run `make install` after the initial Cargo f
 | Browser and mobile control | 1 | — | 1 | 2 | 2 | 2 |
 | **Evidence coverage / 20** | **18** | **6** | **17** | **20** | **18** | **19** |
 
-**How to read it** · 14 December 2026 · Two checks per row. **2** means we found evidence for both, **1** for one, **—** for neither in the cited material. Coverage counts documented capabilities, including opt-in features. It does not rank speed or quality. KOVAN refers to the 0.7 baseline. The 0.8 candidate adds multi-server switching. We reserve the live host-management point until it passes a network trial on separate computers. Other columns use pinned documentation and source, plus the current Herdr product page. The cmux column combines desktop and TUI features. Comparisons are separate from [source credits](#sources-and-credits).
+**How to read it** · 14 December 2026 · Two checks per row. **2** means we found evidence for both, **1** for one, **—** for neither in the cited material. Coverage counts documented capabilities, including opt-in features. It does not rank speed or quality. KOVAN refers to the 0.7 baseline. This snapshot predates the two-computer trial. Other columns use pinned documentation and source, plus the current Herdr product page. The cmux column combines desktop and TUI features. Comparisons are separate from [source credits](#sources-and-credits).
 
 [Read the 20 checks and evidence](docs/comparison.md) · [Interactive comparison](docs/compare.html) · [Run the test guide](docs/testing.md)
-
-<details>
-<summary>Preview the offline comparison</summary>
-
-![Six workspace scores, with independent filters for terminal focus, team review and remote work.](docs/comparison.png)
-
-Open `docs/compare.html` from a local checkout. Select any subset of the 20 checks to recalculate the totals in your browser. The file needs no web server.
 
 </details>
 
@@ -103,6 +115,7 @@ Open `docs/compare.html` from a local checkout. Select any subset of the 20 chec
 | I want to… | Start here |
 | --- | --- |
 | Understand product decisions | [Master guide](docs/MASTER-GUIDE.md) · [Roadmap](docs/ROADMAP.md) · [Backlog](docs/BACKLOG.md) |
+| Route work to eligible panes and follow results | [Flow](docs/flow.md) |
 | Connect multiple servers and propose work across them | [Machine desk](docs/machines.md) |
 | Set up a terminal, navigate or recover focus | [First session](docs/getting-started.md) |
 | Coordinate different agents and review a handoff | [Operator guide](docs/workflows.md) |
@@ -120,7 +133,7 @@ Open `docs/compare.html` from a local checkout. Select any subset of the 20 chec
 
 1. Press **Enter** in a demo pane. Its example cycles through blocked, working, done and idle. No real agent is launched.
 2. Press **Tab** to select the sidebar, then **n** to see only the items that need you.
-3. Press **Esc**, type **/api** and press **Enter** to apply your search. Press **Enter** again to focus the matching pane.
+3. Press **Esc**, type **/api** and press **Enter** once to focus the matching pane. In the sidebar, **Tab** returns to the previous terminal.
 4. From a second shell, run `kovan -L kovan-demo -t demo board` to try the board against the same three examples.
 5. Press **q** inside an example to close the demo. In a sidebar, **q** closes just the sidebar. Press **Tab** in an example to reopen it.
 
@@ -176,7 +189,7 @@ Press **p** to inspect a pane without attaching. The preview is read-only. **Ope
 
 ### Text size
 
-In GNOME Terminal, use **Ctrl + plus**, **Ctrl + minus** and **Ctrl + 0** to enlarge, shrink and reset text. The terminal menu offers the same controls. On compatible local GNOME Terminal X11 desktops, Home and the sidebar show **[−] 100% [+]** when there is enough width. The center button resets the font size. It does not display the current zoom percentage.
+In GNOME Terminal, use **Ctrl + plus**, **Ctrl + minus** and **Ctrl + 0** to enlarge, shrink and reset text. The terminal menu offers the same controls. On compatible local GNOME Terminal X11 desktops, Home and the sidebar show **[−] Reset [+]** when there is enough width. The center button resets the font size. In an SSH session use your local terminal’s zoom shortcuts.
 
 The optional controls use the focused window’s GTK actions through `gdbus`, `xprop` and `xdotool`. Home and the sidebar also accept **+**, **-** and **=** outside text entry. No global profile settings change. On Wayland, over SSH or in another terminal, use that terminal’s own shortcuts. **Ctrl-b z** changes the size of a tmux pane, independently of text zoom.
 
@@ -303,7 +316,8 @@ The first command prints the planned command without connecting. The second uses
 | **↑ ↓** or **j k** | Move the selection without moving terminal focus |
 | **Enter** or click | Focus the selected pane |
 | **/** | Search names, provider, status, pane ID or window |
-| **Enter** while searching | Apply the filter. Press again to focus |
+| **Enter** while searching | Focus the selected match in one step |
+| **Tab** in the sidebar | Return to the previous pane |
 | **Esc** | Clear a filter, close help or leave the sidebar |
 | **n** | Toggle Needs You for blocked, down and unread items |
 | **a** | Cycle through visible attention items |
@@ -319,6 +333,7 @@ The first command prints the planned command without connecting. The second uses
 | Observation | Session inventory, screen snapshots and title-change notifications | [Rust transport](src/mux.rs) · [Event listener](src/watch.rs) |
 | Detection | Provider identification, rule selection and conservative fallback | [Detector](src/detect) · [22 manifests](src/detect/manifests) |
 | Coordination | Short-lived status reports and manual task ownership | [Lifecycle](src/mux/lifecycle.rs) · [Tasks](src/mux/tasks.rs) |
+| Flow | Persistent task lifecycle, questions, heartbeats and receipts | [Coordinator](src/mux/machines/flow.rs) · [Desk](src/mux/machines/flow/desk.rs) |
 | Handoffs | Human-approved task transfer, local history and snapshots | [Journal](src/mux/journal.rs) · [Inbox](src/mux/inbox.rs) · [Wait](src/mux/wait.rs) · [Fleet](src/mux/fleet.rs) |
 | Interface | Sidebar, board, diff viewer and examples | [Sidebar](src/sidebar.rs) · [Board](src/board.rs) · [Review](src/review.rs) · [Demo](src/sample.rs) |
 

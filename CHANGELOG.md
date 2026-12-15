@@ -1,5 +1,13 @@
 # KOVAN changelog
 
+## 0.9.0-alpha.1 · desktop candidate
+
+- Add a [task desk](docs/flow.md) with scoped enrollment, delivery receipts, explicit starts, questions, reminders, result review and linked retries.
+- Add a bounded, opt-in inventory worker, UTC quiet hours and a read-only live task view.
+- Make search open in one Enter. Tab returns to the previous pane. Clarify zoom reset, focus and keyboard help.
+- Support explicit remote executable paths. Exercise a two-computer network scenario and 100 duplicate-delivery races.
+- Publish [desktop coverage](docs/competition.md) alongside the historical comparison.
+
 ## 0.8.0-alpha.1
 
 - Add a multi-server desk, SSH endpoint commands, an optional read-only roster and operator-approved task transfers.

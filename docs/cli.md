@@ -2,7 +2,7 @@
 
 # CLI and JSON reference
 
-Run `kovan --help` for the installed command set and `kovan --version` for the executable version. The shared commands below apply to 0.7 and 0.8. The [machine commands](machines.md) require the 0.8 candidate. Brackets indicate optional arguments. Use a real value wherever an example shows an uppercase placeholder.
+Run `kovan --help` for the installed command set and `kovan --version` for the executable version. See [machine commands](machines.md) and [Flow](flow.md) for the 0.9 desktop candidate. Brackets indicate optional arguments. Use a real value wherever an example shows an uppercase placeholder.
 
 ## Address a server and session
 

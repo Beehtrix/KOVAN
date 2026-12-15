@@ -168,7 +168,7 @@ fn canvas(index: usize, step: usize, cols: u16, rows: u16) -> Vec<Line> {
         }
         if h >= 8 {
             full(h - 4, " Enter  Cycle", HONEY, NIGHT, false);
-            full(h - 3, " Tab    Sidebar", HONEY, NIGHT, false);
+            full(h - 3, " Tab    Sidebar ↔", HONEY, NIGHT, false);
             full(h - 2, " Ctrl-b d  Detach", MUTED, NIGHT, false);
             full(h - 1, " q  Close demo", MUTED, NIGHT, false);
         } else if h >= 4 {
@@ -292,7 +292,7 @@ fn canvas(index: usize, step: usize, cols: u16, rows: u16) -> Vec<Line> {
         }
 
         for (i, (key, action, key2, action2)) in [
-            ("Enter", "Cycle", "Tab", "Sidebar"),
+            ("Enter", "Cycle", "Tab", "Sidebar ↔"),
             ("Ctrl-b d", "Detach", "q", "Close demo"),
         ]
         .into_iter()

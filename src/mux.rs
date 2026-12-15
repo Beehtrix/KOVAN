@@ -28,6 +28,8 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan machines FILE [--json]         Live inventory from explicitly configured hosts
   kovan roster [--json]                Optional read-only mesh-list roster
   kovan desk --machines FILE [--mesh]  One rail across local and SSH machines
+  kovan flow PROJECT status          Agent freshness, capacity and task progress
+  kovan flow --help                  Dispatch, acknowledge, track, answer and review
   kovan transfer FILE FROM TO --id REQUEST --note TEXT [--stage STAGE]
   kovan home [--groups FILE]           Local workspaces, previews and SSH
   kovan demo [--detach]                Three offline interactive examples
@@ -771,8 +773,10 @@ pub fn run() -> io::Result<()> {
         ["desk", "--machines", file, "--mesh"] if mux.socket.is_empty() && mux.anchor.is_none() => {
             machines::run(&mux, "desk", &[file, "--mesh"])?
         }
-        [op @ ("roster" | "machines" | "transfer" | "machine-inventory" | "machine-receive"
-        | "machine-join" | "internal-machines"), rest @ ..] => machines::run(&mux, op, rest)?,
+        [op @ ("flow" | "machine-flow" | "roster" | "machines" | "transfer"
+        | "machine-inventory" | "machine-receive" | "machine-join" | "internal-machines"), rest @ ..] => {
+            machines::run(&mux, op, rest)?
+        }
         ["desk"] => home::desk::open(mux, None)?,
         ["desk", "--groups", path] => home::desk::open(mux, Some(path))?,
         ["internal-rail", source, file] => home::desk::rail(mux, source, file)?,
@@ -861,6 +865,17 @@ pub fn run() -> io::Result<()> {
                         .collect())
                 },
                 |id| mux.focus(id),
+                || {
+                    // The session may have switched windows since the last scan.
+                    let rows = mux.query(&[
+                        "list-panes",
+                        "-t",
+                        origin,
+                        "-F",
+                        "#{pane_id} #{window_active} #{pane_active} #{pane_last} #{pane_dead} #{?@kovan-sidebar,1,0}",
+                    ])?;
+                    sidebar::previous(&rows, &raw)
+                },
                 || {
                     let _ = mux.fit_panel();
                 },

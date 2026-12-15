@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# End-to-end tests against a private tmux server. No live agents or prompts.
+set -euo pipefail
+unset TMUX TMUX_PANE
+root=$(mktemp -d "${TMPDIR:-/tmp}/kv-flow.XXXXXX")
+bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
+export HOME="$root" SHELL=/bin/sh TERM=xterm-256color XDG_STATE_HOME="$root/state"
+socket="$root/a"
+t() { tmux -S "$socket" "$@"; }
+trap 'if [[ -S $socket ]]; then t kill-session -t "=review"; fi' EXIT
+t -f /dev/null new-session -d -s review -x 120 -y 28 /bin/sh -c '
+    printf "• Working (1m 4s • esc to interrupt)\n"
+    while [ ! -f "$1/idle" ]; do sleep 0.05; done
+    printf "\033[2J\033[H› Ask Codex to do anything\nGPT-6.x Astra · demo · medium\n← to return · ? for shortcuts"
+    exec /bin/cat
+' demo "$root"
+t set-option -pt %0 @kovan-agent codex
+f() { "$bin" -S "$socket" flow studio "$@"; }
+reject() { if "$@" >"$root/out" 2>&1; then echo "unexpected success $*"; exit 1; fi; }
+f enroll alice verify %0 >/dev/null
+f submit job1 owner verify "Review docs" |jq -e '.state=="waiting"' >/dev/null
+f tick |jq -e '.workers[0].state=="working" and .jobs[0].state=="waiting"' >/dev/null
+start=$(date +%s%3N)
+touch "$root/idle"
+for i in {1..50}; do
+    if f tick |jq -e '.jobs[0].state=="recorded"' >/dev/null; then break; fi
+    sleep .05
+done
+f status |jq -e '.workers[0].state=="idle" and .workers[0].age_ms>=0 and .jobs[0].worker=="alice"' >/dev/null
+echo "PASS  observed transition and assignment in $(($(date +%s%3N)-start)) ms"
+f submit job1 owner verify "Review docs" |jq -e '.state=="recorded"' >/dev/null
+reject f submit job1 owner verify "Conflict"
+reject f started job1 alice 1
+reject f seen job1 bob 1
+reject f seen job1 alice 2
+for _ in 1 2; do f mail alice | jq -e '.unread==1' >/dev/null; done
+f seen job1 alice 1 >/dev/null
+f mail alice | jq -e '.unread==0' >/dev/null
+f accept job1 alice 1 |jq -e '.state=="accepted"' >/dev/null
+f submit job2 owner verify "Review tests" |jq -e '.state=="waiting"' >/dev/null
+f started job1 alice 1 >"$root/a1" 2>"$root/e1" & one=$!
+f started job1 alice 1 >"$root/a2" 2>"$root/e2" & two=$!
+wins=0
+if wait "$one"; then wins=$((wins+1)); fi
+if wait "$two"; then wins=$((wins+1)); fi
+[[ $wins == 1 ]]
+f heartbeat job1 alice 1 >/dev/null
+f ask job1 alice 1 "Which scope?" >/dev/null
+reject f answer job1 stranger 1 "All"
+f answer job1 owner 1 "Docs" >/dev/null
+f result job1 alice 1 ok "Reviewed" "docs.md" >/dev/null
+f result job1 alice 1 ok "Reviewed" "docs.md" >/dev/null
+reject f result job1 alice 1 ok "Changed" "docs.md"
+f show job1 | jq -e '[.events[].kind]==["submitted","recorded","seen","accepted","started","question","answer","result"]' >/dev/null
+reject f verify job1 alice 1
+reject "$bin" -S "$socket" flow other show job1
+f verify job1 supervisor 1 | jq -e '.state=="verified"' >/dev/null
+f tick | jq -e '.jobs[1].state=="recorded"' >/dev/null
+f cancel job2 owner 1 >/dev/null
+echo 'PASS  capacity, scoped inbox, single start, conversation, result replay, review'
+f retry job2 owner 1 job2b |jq -e '.attempt==2 and .previous=="job2"' >/dev/null
+reject f seen job2b alice 1
+reject f retry job2 owner 1 different
+f decline job2b alice 2 >/dev/null
+f pause alice >/dev/null
+f submit paused owner verify Test |jq -e '.state=="waiting"' >/dev/null
+f resume alice >/dev/null
+reject f serve alice 1
+f show paused |jq -e '.state=="waiting"' >/dev/null
+t set-option -pt %0 @kovan-task occupied
+f tick |jq -e '.jobs[-1].state=="waiting"' >/dev/null
+t set-option -pu -t %0 @kovan-task
+f tick |jq -e '.jobs[-1].state=="recorded"' >/dev/null
+f cancel paused owner 1 >/dev/null
+printf '[[machine]]\nname="test"\nsocket="%s"\n' "$socket" >"$root/hosts.toml"
+via() { "$bin" flow --via "$root/hosts.toml" test demo "$@"; }
+via enroll audit inventory %0 >/dev/null
+via submit once lead inventory Inspect >/dev/null & first=$!
+via submit once lead inventory Inspect >"$root/retry" & second=$!
+wait "$first"
+wait "$second"
+via status | jq -e '.jobs|length==1' >/dev/null
+reject via submit once lead inventory Different
+"$bin" -S "$socket" flow demo serve audit 2 >"$root/workerA" & first=$!
+"$bin" -S "$socket" flow demo serve audit 2 >"$root/workerB" & second=$!
+wait "$first"
+wait "$second"
+via show once | jq -e '.outcome=="ok" and .state=="result" and ([.events[]|select(.kind=="started")]|length)==1' >/dev/null
+via mail lead |jq -e '[.items[].event.kind]|map(select(.=="result"))|length==1' >/dev/null
+via read once lead 6 >/dev/null
+via mail lead | jq -e '.unread==0' >/dev/null
+echo 'PASS  paused worker, retries, duplicate requests, competing workers and result acknowledgement'
+t kill-session -t '=review'
+trap - EXIT
+f status |jq -e '.workers[0].stale and (.workers[0].eligible|not)' >/dev/null
+f submit job3 owner verify Offline | jq -e '.state=="waiting"' >/dev/null
+echo 'PASS  disconnected pane is stale and ineligible'

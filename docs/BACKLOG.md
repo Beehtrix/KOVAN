@@ -8,7 +8,7 @@
 
 ## What exists now
 
-The 0.8 candidate can observe eligible agent panes, show an optional read-only roster, record a proposal, return a destination receipt and let an operator accept or cancel it. Accepting copies a title. The sender does not yet get a live conversation, automatic wake-up, proof of work or a result notification.
+The [0.9 Flow coordinator](flow.md) is a local, single-user desktop queue with optional SSH access. Named roles describe the operator's workflow. Independent OS identity, general-purpose agent launch and mobile control remain outside this candidate. The original title-only handoff command keeps its existing behavior.
 
 **Field report.** In one 15-pane sample the detector identified seven Claude panes as idle and left eight Codex panes unknown. Two inbox entries were observed, with zero confirmed replies at the time. These observations motivated the backlog. They are not a general accuracy study.
 
@@ -18,21 +18,32 @@ P0 protects identity and delivery. P1 closes the work loop. P2 adds automation a
 
 | ID | Priority and status | Deliverable | Required evidence |
 | --- | --- | --- | --- |
-| A01 | P0 · candidate | Recognize Codex under a foreground Bash → Node wrapper and detect the compact empty composer | Reproduce the missing provider and the footer mismatch separately. Reject background children, PID changes, ambiguous siblings, drafts and queued input. Preserve working and approval signals. |
-| A02 | P0 · open | Fresh state with timestamp, source and age | Show a real working → idle transition and measure its delay. Disconnect the source and mark it stale. Never infer a successful task from idle. |
-| A03 | P0 · open | Find eligible idle agents | Match capability, project, permission, fresh idle evidence and unclaimed capacity. Exclude unknown, blocked, offline and queued seats. With no match, leave the task waiting. |
-| A04 | P0 · partial | Deliver a request once and record a receipt | Existing journal deduplication covers identical retries. Test simultaneous duplicate requests and a lost reply across independent hosts. Expose refused, unconfirmed and recorded separately. |
-| A05 | P0 · open | Notify the intended recipient | Add an unread badge, a jump action and an explicit seen receipt. Check reconnect, quiet hours and repeat delivery. Reading a list must not acknowledge it. |
-| A06 | P0 · open | Confirm ownership and actual start | Keep operator acceptance distinct from a worker acknowledgement. Require the assigned worker to return a task ID, attempt ID and a start event. Ignore unrelated terminal activity and stale acknowledgements. |
-| A07 | P1 · open | Detect a stall or decision request | A prompt opens one actionable alert. An expired heartbeat marks progress unconfirmed. A slow job with a fresh heartbeat stays running. Retry only after a human decision. |
-| A08 | P1 · open | Report the result to the origin | Attach status, summary, evidence reference and attempt ID. Deliver once across reconnect. Preserve failure, cancellation and partial evidence. A reviewer closes the task. |
-| A09 | P1 · open | Two-way task conversation | Link questions and replies to the request, preserve ordering and unread state, and prevent cross-project delivery. Keep raw terminal transcripts out by default. |
-| A10 | P1 · open | Validate the transport on two computers | Verify same-number panes, stale identities, link interruption, reconnection and independent operation. Keep roster data separate from authority to execute. |
-| A11 | P2 · deferred | Opt-in dispatch and wake-up | Require explicit enrollment, allowed actions, a lease and a stop control. Prove at most one worker starts each attempt. A busy worker keeps its existing input. No blind terminal typing. |
-| A12 | P2 · deferred | Mobile interaction | Wait for the desktop workflow and transport tests. Confirm delivery and cancellation on a physical device. |
-| U01 | P1 · open | Make the sidebar easier to follow | Distinguish cursor and actual focus, fit help at 26 columns, clarify Enter and Tab, and label reset accurately. Test keyboard, click and inherited SSH environments. |
+| A01 | P0 · Linux candidate | Recognize Codex under a foreground Bash → Node wrapper and detect the compact empty composer | Reproduce the missing provider and the footer mismatch separately. Reject background children, PID changes, ambiguous siblings, drafts and queued input. Preserve working and approval signals. |
+| A02 | P0 · local pass | Fresh state with timestamp, source and age | Show a real working → idle transition and measure its delay. Disconnect the source and mark it stale. Never infer a successful task from idle. |
+| A03 | P0 · local pass | Find eligible idle agents | Match capability, project, permission, fresh idle evidence and unclaimed capacity. Exclude unknown, blocked, offline and queued seats. With no match, leave the task waiting. |
+| A04 | P0 · partial · local races passed | Deliver a request once and record a receipt | Existing journal deduplication covers identical retries. Test simultaneous duplicate requests and a lost reply across independent hosts. Expose refused, unconfirmed and recorded separately. |
+| A05 | P0 · local candidate | Notify the intended recipient | Add an unread badge, a jump action and an explicit seen receipt. Check reconnect, quiet hours and repeat delivery. Reading a list must not acknowledge it. |
+| A06 | P0 · local pass · trusted roles | Confirm ownership and actual start | Keep operator acceptance distinct from a worker acknowledgement. Require the assigned worker to return a task ID, attempt ID and a start event. Ignore unrelated terminal activity and stale acknowledgements. |
+| A07 | P1 · clock tests passed | Detect a stall or decision request | A prompt opens one actionable alert. An expired heartbeat marks progress unconfirmed. A slow job with a fresh heartbeat stays running. Retry only after a human decision. |
+| A08 | P1 · local candidate | Report the result to the origin | Attach status, summary, evidence reference and attempt ID. Deliver once across reconnect. Preserve failure, cancellation and partial evidence. A reviewer closes the task. |
+| A09 | P1 · local pass | Two-way task conversation | Link questions and replies to the request, preserve ordering and unread state, and prevent cross-project delivery. Keep raw terminal transcripts out by default. |
+| A10 | P1 · partial · Linux SSH | Validate the transport on two computers | Verify same-number panes, stale identities, link interruption, reconnection and independent operation. Keep roster data separate from authority to execute. |
+| A11 | P2 · inventory only | Opt-in dispatch and wake-up | Require explicit enrollment, allowed actions, a lease and a stop control. Prove at most one worker starts each attempt. A busy worker keeps its existing input. No blind terminal typing. |
+| A12 | P2 · separate product | Mobile interaction | Wait for the desktop workflow and transport tests. Confirm delivery and cancellation on a physical device. |
+| U01 | P1 · Linux pass | Make the sidebar easier to follow | Distinguish cursor and actual focus, fit help at 26 columns, clarify Enter and Tab, and label reset accurately. Test keyboard, click and inherited SSH environments. |
 
-## Proposed task lifecycle · Önerilen görev akışı
+## Evidence against the checks
+
+- **A01–A03** · [Private terminal](../tests/flow.sh) exercises an observed working → idle transition, a paused enrollment, an occupied pane and loss of the server. [State tests](../src/mux/machines/flow.rs) reject an unfinished Claude draft and queued Codex input. Results do not establish a detector accuracy percentage.
+- **A04–A06** · [Contention test](../tests/flow_race.py) checks 100 concurrent submissions and start pairs. The machine protocol and two competing inventory workers are exercised locally. The remote CLI returned the same waiting record on two SSH connections. Concurrent remote delivery with a lost response remains open.
+- **A07–A09** · A five-minute deadline is exercised using controlled timestamps. The private workflow records a question, answer and single immutable result. Real multi-host interruptions at each lifecycle boundary, a long-running field trial and a separately authenticated reviewer remain open.
+- **A10** · [Two physical computers](competition.md#two-computer-trial) passed the five-marker application-outage check. The test does not establish physical network loss recovery or macOS support.
+- **A11** · Only the explicitly enabled inventory action runs. The operator can pause it. No arbitrary prompt, provider credential or external launch is part of this action.
+- **A12** · Deferred to a separate integration. Desktop scoring excludes this item for every product.
+- **U01** · [Terminal UI](../tests/experience.py) and [demo](../tests/demo.py) cover focus, search, click, Tab and the SSH zoom hint. Physical GNOME zoom was measured on an earlier build.
+
+## Task lifecycle
+
 
 | Event | Operator label | Evidence |
 | --- | --- | --- |
@@ -44,7 +55,7 @@ P0 protects identity and delivery. P1 closes the work loop. P2 adds automation a
 | Needs input | Karar bekliyor | Task-specific question or approval prompt |
 | Progress uncertain | İlerleme doğrulanamadı | Heartbeat deadline passed, with last known time |
 | Result available | Sonuç geldi | Worker outcome and evidence reference reached the origin |
-| Verified | Kontrol edildi | Independent review of the exact submitted result |
+| Verified | Kontrol edildi | Review recorded by a distinct label on the immutable result. Identity is not independently attested |
 
 Declined, cancelled and failed are distinct outcomes. Cancellation after a start is a request until the worker confirms it. Timing out does not imply cancellation. If a result arrives after cancellation, preserve it against its original attempt without reopening or assigning another task.
 

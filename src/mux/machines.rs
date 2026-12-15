@@ -1,6 +1,7 @@
 //! Explicit endpoints only. All inventory and handoff traffic is bounded JSON.
 //! Interactive terminals always own a separate PTY.
 mod desk;
+mod flow;
 mod roster;
 use super::{inbox::clean, journal, lifecycle, parse_inventory, session_name, Mux};
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,8 @@ struct Machine {
     name: String,
     #[serde(default)]
     ssh: Option<String>,
+    #[serde(default)]
+    program: Option<String>,
     #[serde(default)]
     socket: Option<String>,
     #[serde(default)]
@@ -62,6 +65,15 @@ fn validate(hosts: &[Machine]) -> io::Result<()> {
             || m.ssh
                 .as_ref()
                 .is_some_and(|host| !crate::extras::host_name(host))
+            || m.program.as_deref().is_some_and(|p| {
+                m.ssh.is_none()
+                    || !p.starts_with('/')
+                    || !p.ends_with("/kovan")
+                    || p.split('/').any(|s| s == ".." || s == ".")
+                    || !p
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+            })
             || m.socket.as_ref().is_some_and(|p| {
                 m.ssh.is_some()
                     || m.server.is_some()
@@ -134,6 +146,10 @@ struct Row {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     target: String,
     available: bool,
+    #[serde(skip)]
+    source: String,
+    #[serde(skip)]
+    safe_idle: bool,
 }
 #[derive(Serialize, Deserialize)]
 struct Inventory {
@@ -142,6 +158,10 @@ struct Inventory {
 }
 
 fn inventory(mux: &Mux) -> io::Result<Inventory> {
+    scan_inventory(mux, None)
+}
+
+fn scan_inventory(mux: &Mux, selected: Option<&[&Pin]>) -> io::Result<Inventory> {
     let format = format!(
         "#{{pid}} #{{start_time}} #{{s/[\x01-\x1f\x7f]/ /:session_name}}\x1f{}",
         super::PANE_FORMAT
@@ -168,13 +188,29 @@ fn inventory(mux: &Mux) -> io::Result<Inventory> {
             pane: e.id[1..].parse().map_err(|_| bad())?,
             pid: e.pid,
         };
+        if selected.is_some_and(|pins| !pins.contains(&&pin)) {
+            continue;
+        }
         let p = mux.classify_entry(&e, now, Duration::from_secs(2));
         let state = if p.agent.is_none() && p.state == "unknown" {
             "shell".to_owned()
         } else {
             p.state
         };
+        // Dispatch requires an independently observed empty composer.
+        // A report or title may update the UI, but cannot establish availability.
+        let safe_idle = selected.is_some()
+            && state == "idle"
+            && !e.sample
+            && !e.in_mode
+            && p.task.is_empty()
+            && p.agent.as_deref().is_some_and(|kind| {
+                mux.query(&["capture-pane", "-p", "-J", "-t", &pin.dest()])
+                    .is_ok_and(|screen| flow::empty_composer(kind, &screen))
+            });
         panes.push(Row {
+            source: p.detail,
+            safe_idle,
             session,
             name: clean(&p.name),
             state,
@@ -234,7 +270,7 @@ impl Machine {
                 "ServerAliveCountMax=2",
                 "--",
                 host,
-                "kovan",
+                self.program.as_deref().unwrap_or("kovan"),
             ]);
             c
         } else {
@@ -345,6 +381,8 @@ fn list(file: &str, json: bool) -> io::Result<()> {
 }
 pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
     match (op, args) {
+        ("flow", args) => flow::run(mux, args),
+        ("machine-flow", []) => flow::receive(mux),
         ("machines", [file]) => list(file, false),
         ("machines", [file, "--json"]) => list(file, true),
         ("roster", []) => roster::list(false),
@@ -575,6 +613,7 @@ mod tests {
         let host = Machine {
             name: "east".into(),
             ssh: Some("build-box".into()),
+            program: None,
             socket: None,
             server: None,
         };

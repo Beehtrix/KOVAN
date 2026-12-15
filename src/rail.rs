@@ -43,7 +43,7 @@ fn tint(state: &str) -> u8 {
 }
 
 // Pad in terminal cells. Do not replay escapes, directional controls or pasted newlines.
-fn fit(text: &str, mut left: usize) -> String {
+pub(crate) fn fit(text: &str, mut left: usize) -> String {
     let mut out = String::new();
     for c in text.chars() {
         if left == 0 {
@@ -111,6 +111,7 @@ struct Rail {
     editing: bool,
     resume: Option<String>,
     error: Option<String>,
+    zoom_hint: bool,
 }
 
 enum Action {
@@ -287,6 +288,8 @@ impl Rail {
             } else if y >= l.first + l.page {
                 if let Some(error) = &self.error {
                     put(error, w, CORAL, SLATE, false)?;
+                } else if self.zoom_hint {
+                    put(zoom::HINT, w, HONEY, SLATE, false)?;
                 } else if self.editing || !self.query.is_empty() {
                     let mut start = self.query.len();
                     let mut used = 0;
@@ -326,7 +329,7 @@ impl Rail {
                         let bg = if selected { HOT } else { NIGHT };
                         let label = item.state.to_uppercase();
                         put(if selected { "▌" } else { " " }, 1, HONEY, bg, true)?;
-                        put(if item.active { "▸ " } else { "  " }, 2, HONEY, bg, true)?;
+                        put(if item.active { "▸ " } else { "  " }, 2, 110, bg, true)?;
                         let n = if w >= 15 {
                             9
                         } else if w >= 11 {
@@ -445,7 +448,17 @@ pub fn run(
         }
         let event = event::read()?;
         dirty = true;
-        if !rail.editing && zoom::available() {
+        if matches!(
+            event,
+            Event::Key(_)
+                | Event::Mouse(event::MouseEvent {
+                    kind: MouseEventKind::Down(_),
+                    ..
+                })
+        ) {
+            rail.zoom_hint = false;
+        }
+        if !rail.editing {
             let change = match event {
                 Event::Mouse(m)
                     if m.kind == MouseEventKind::Down(MouseButton::Left) && m.row == 0 =>
@@ -462,7 +475,7 @@ pub fn run(
                 _ => None,
             };
             if let Some(change) = change {
-                rail.error = zoom::apply(change).err().map(|_| zoom::HINT.to_owned());
+                rail.zoom_hint = zoom::apply(change).is_err();
                 continue;
             }
         }

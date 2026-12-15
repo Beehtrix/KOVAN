@@ -7,7 +7,7 @@ Before changing a running session, check `kovan --version`, the socket, the exac
 ## I can see a terminal but cannot type
 
 1. If the view says preview, **Enter** or **o** opens the interactive client. Preview intentionally ignores ordinary typing.
-2. In desk, **F10** returns to the right terminal. **F9** focuses the rail. In the sidebar, **Esc** dismisses search or help. Select a pane and press **Enter**.
+2. In desk, **F10** returns to the right terminal. **F9** focuses the rail. In the sidebar, **▌** marks the selection and **▸** marks the active terminal. The arrow disappears when the sidebar has focus. Press **Enter** once to open a selected result, **Tab** to return to the previous terminal or **Esc** to dismiss search or help. If the previous terminal disappeared, choose another explicitly.
 3. If the source pane is in tmux copy mode, leave that mode using your configured binding. A retained pane marked down has no running process to receive input.
 4. A demo example responds to its own keys. Use an ordinary shell to test text entry. Do not type a diagnostic command into a real agent prompt.
 
@@ -17,7 +17,7 @@ Home uses an attached client directly when the terminal is too narrow for desk. 
 
 ## Text is too small
 
-Use the terminal's native text zoom first. In GNOME Terminal try **Ctrl + plus**, **Ctrl + minus** and **Ctrl + 0**. Optional on-screen controls require a compatible local X11 window and enough columns. Keyboard bindings and display scaling vary by desktop. The center 100% control requests a reset. It is not a live measurement.
+Use the terminal's native text zoom first. In GNOME Terminal try **Ctrl + plus**, **Ctrl + minus** and **Ctrl + 0**. Optional on-screen controls require a compatible local X11 window and enough columns. Keyboard bindings and display scaling vary by desktop. The center **Reset** button restores the normal font size. An inherited SSH connection can hide these controls even on a local display. Press **+**, **-** or **=** in the sidebar or desk rail outside search to show the native shortcuts when window controls are unavailable.
 
 ## An active agent looks idle or unknown
 

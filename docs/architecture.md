@@ -24,6 +24,7 @@ Operator proposal → local journal → explicit acceptance → pane task title
 | [Event watcher](../src/watch.rs) and [cache](../src/mux/cache.rs) | Refresh on title changes and reuse recent classifications when identity and screen generation still match |
 | [Detector](../src/detect) | Agent recognition and status rules adapted from Herdr |
 | [Journal](../src/mux/journal.rs) | Local metadata and acknowledgement of explicit handoffs |
+| [Flow](flow.md) | One per-user coordinator, read-only interactive desk and a bounded inventory worker |
 | [Wait](../src/mux/wait.rs) | Observe one pane until a named state matches or the time budget ends |
 | [Inbox](../src/mux/inbox.rs) and [fleet](../src/mux/fleet.rs) | Read attention, then combine snapshots from files |
 
@@ -41,6 +42,7 @@ The classification cache stores the result and lookup metadata rather than scree
 | Report | Pane option with a 30-second validity window |
 | Unread indicator | Memory of one sidebar instance |
 | Handoffs | User state directory, independent of tmux server lifetime |
+| Project tasks, evidence references, messages, cursors, workers and quiet hours | Private user state directory, `flow-v1.json` |
 | Grouping | The TOML file supplied to Home or desk |
 | Snapshot and HTML | Files created by the operator through shell redirection |
 

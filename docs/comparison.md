@@ -2,7 +2,9 @@
 
 # Which workspace fits your workflow?
 
-**Snapshot · 14 December 2026** · [Summary](../README.md#compare-workspaces) · [Offline comparison](compare.html)
+**[Current desktop comparison · 15 December 2026](competition.md)** · [KOVAN 0.9 two-computer trial](competition.md#two-computer-trial) · [Performance test plan](competition.md#how-to-measure-a-lead)
+
+**Historical snapshot · 14 December 2026** · [Summary](../README.md#compare-workspaces) · [Offline comparison](compare.html)
 
 Start with the task you care about. A developer already running tools inside tmux may prioritize direct typing and shell automation. Someone reviewing changes from a phone may prioritize a mobile client and remote management. A point in one category cannot compensate for a required feature in another.
 
@@ -24,6 +26,8 @@ These checks were defined before the 0.7 workflow changes. Each row has two equa
 | Interfaces | Use a web UI or integrated browser companion | Interact with an agent through a mobile client |
 
 ## Evidence matrix
+
+This table preserves the original 20 checks and their scores, including mobile. The [desktop review](competition.md) updates the evidence for KOVAN live machine management, tmux notifications, cmux messaging and T3 Code waits. Use the **Archive** control in the offline comparison to reproduce this table.
 
 | Category | KOVAN 0.7 | tmux | Herdr | Orca | cmux | T3 Code |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -77,7 +81,7 @@ For corrections, open an issue with the product, version, check letter, a first-
 
 ## What would change the result?
 
-The following are proposed acceptance checks for future work. Neither earns a point today.
+These checks were open on 14 December. The [KOVAN 0.9 trial](competition.md#two-computer-trial) later demonstrated live management on two computers and recovery from application endpoint loss with SSH still connected. The desktop scope defers mobile interaction.
 
 - **Live host management.** Open two explicitly configured hosts and one local session in the same navigator. Give them identical pane IDs. Disconnect one host and confirm the other two remain usable. Reconnect and verify that selecting a row reaches the intended host without creating a duplicate session.
 - **Mobile interaction.** On a physical phone, open a real request from a paired test host, identify its source, reply once and verify the result on the intended terminal. Check disconnect, reconnection and cancellation. A static HTML report cannot satisfy this check.

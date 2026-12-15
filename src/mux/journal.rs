@@ -62,7 +62,7 @@ struct Record {
     transfer: Option<super::machines::Proposal>,
 }
 
-fn directory() -> io::Result<PathBuf> {
+pub(super) fn directory() -> io::Result<PathBuf> {
     let root = env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())

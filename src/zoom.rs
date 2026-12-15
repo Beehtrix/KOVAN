@@ -14,9 +14,9 @@ pub enum Change {
     Reset,
     Larger,
 }
-pub const BUTTONS: &str = " [−]  100%  [+] ";
+pub const BUTTONS: &str = " [−] Reset  [+] ";
 pub const WIDTH: usize = 16;
-pub const HINT: &str = "Use Ctrl +, Ctrl - or Ctrl 0 in GNOME Terminal";
+pub const HINT: &str = " Zoom Ctrl+ Ctrl- Ctrl+0";
 
 fn local_service() -> Option<String> {
     let id = env::var("GNOME_TERMINAL_SERVICE").ok()?;
@@ -46,7 +46,7 @@ pub fn available() -> bool {
 pub fn button(x: usize) -> Option<Change> {
     match x {
         1..=3 => Some(Change::Smaller),
-        6..=9 => Some(Change::Reset),
+        5..=9 => Some(Change::Reset),
         12..=14 => Some(Change::Larger),
         _ => None,
     }

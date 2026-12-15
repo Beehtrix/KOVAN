@@ -83,6 +83,31 @@ def check_comparison():
         require(detail[-1][n] == readme[-1][n] == str(total), f"Total mismatch: {names[n-1]}")
     print("PASS 120 evidence cells and six totals across all three views")
 
+    current = re.search(r'<script id="desktop" type="application/json">(.*?)</script>', source, re.S)
+    require(current, "Missing desktop evidence")
+    desktop = json.loads(current.group(1))
+    products = desktop["names"]
+    require(len(products) == 6 and products[1:] == names[1:], "Desktop product mismatch")
+    require(len(desktop["evidence"]) == len(products), "Missing desktop column")
+    table = matrix(DOCS / "competition.md", "Category", products)
+    summary = text(ROOT / "README.md").split("| Desktop workspace |", 1)[1].split("\n\n", 1)[0]
+    scores = {}
+    for line in summary.splitlines()[2:]:
+        product, score, _ = [s.strip(" *") for s in line.split("|")[1:-1]]
+        require(product not in scores, f"Repeated score for {product}")
+        scores[product] = score
+    for n, col in enumerate(desktop["evidence"], 1):
+        require(len(col) == 10 and col[-1] in ("-", "A"), "Desktop excludes mobile")
+        for row, code in enumerate(col):
+            require(code in ("-", "A", "B", "AB"), f"Invalid evidence: {code}")
+            require(table[row][0] == checks[row][0], f"Desktop order mismatch at {row}")
+            require(table[row][n] == code.replace("-", "—"), f"Desktop mismatch: {n}/{row}")
+        total = sum(len(code.strip("-")) for code in col)
+        product = products[n - 1]
+        require(table[-1][n] == str(total) and scores[product] == f"{total} / 19",
+                f"Desktop total mismatch for {product}")
+    print("PASS 114 desktop checks and six totals across all three views")
+
 
 if __name__ == "__main__":
     check_links()
