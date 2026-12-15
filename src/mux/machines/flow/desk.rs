@@ -43,6 +43,15 @@ fn cell(buf: &mut Vec<u8>, text: &str, w: usize, color: u8, selected: bool) -> i
     queue!(buf, Print(line.with(AnsiValue(color)).on(AnsiValue(bg))))
 }
 
+fn recipient(job: &Value) -> String {
+    let name = field(job, "worker");
+    if name.is_empty() {
+        "Unassigned".into()
+    } else {
+        name
+    }
+}
+
 fn thread(job: &Value, width: usize) -> io::Result<Vec<String>> {
     let mut lines = Vec::new();
     let mut push = |text: String| {
@@ -62,9 +71,12 @@ fn thread(job: &Value, width: usize) -> io::Result<Vec<String>> {
     let info = |key| field(job, key);
     let state = info("state").replace('_', " ").to_uppercase();
     push(format!("{state}   {}", info("title")));
-    let (origin, worker) = (info("origin"), info("worker"));
+    let (origin, worker) = (info("origin"), recipient(job));
     let attempt = job["attempt"].as_u64().unwrap_or_default();
     push(format!("From {origin}   To {worker}   Attempt {attempt}"));
+    if let Some(server) = job["pin"]["server"].as_u64() {
+        push(format!("Assigned tmux server PID {server}"));
+    }
     for (i, e) in rows(job, "events")?.iter().enumerate() {
         super::check(e["seq"] == i + 1, "thread sequence gap")?;
         let sec = e["at_ms"].as_u64().unwrap_or_default() / 1000;
@@ -104,14 +116,33 @@ fn item(row: &Value, worker: bool) -> (String, u8) {
         let mark = if row["eligible"] == true { "+" } else { " " };
         let name = field(row, "name");
         let skill = field(row, "skill");
-        format!("{mark}{mail:>2} {label:<8} {name} · {skill}")
+        let server = row["server"]
+            .as_u64()
+            .map_or_else(|| "?".into(), |n| n.to_string());
+        format!("{mark}{mail:>2} {label:<8} {name}@{server} · {skill}")
     } else {
         let id = field(row, "id");
-        let owner = field(row, "worker");
+        let owner = recipient(row);
         let title = field(row, "title");
         format!("{label:<11} {id}  {owner}  {title}")
     };
     (label, color)
+}
+
+fn empty_hint(column: usize, row: usize) -> &'static str {
+    match (column, row) {
+        (0, 1) => "Enroll a worker in a shell",
+        (0, 2) => "kovan flow PROJECT",
+        (0, 3) => "  enroll NAME SKILL %PANE",
+        (0, 5) => "Use the same -L or -S.",
+        (1, 1) => "Start a Flow thread in a shell",
+        (1, 2) => "kovan flow PROJECT",
+        (1, 3) => "  submit ID FROM SKILL TITLE",
+        (1, 5) => "Board and handoff records",
+        (1, 6) => "stay separate from Flow.",
+        (1, 7) => "See kovan inbox for handoffs.",
+        _ => "",
+    }
 }
 
 pub(super) fn run(
@@ -187,7 +218,7 @@ pub(super) fn run(
                     let list = lists[c];
                     if i == 0 {
                         let name = if c == 0 { "WORKERS" } else { "TASKS" };
-                        let suffix = if c == 0 { "   MAIL" } else { "" };
+                        let suffix = if c == 0 { "   MAIL · NAME@PID" } else { "" };
                         let text = format!(" {name}  {}{suffix}", list.len());
                         let color = if c == column { GOLD } else { MUTED };
                         cell(&mut frame, &text, w, color, true)?;
@@ -198,7 +229,7 @@ pub(super) fn run(
                     let picked = index == selected && c == column && !list.is_empty();
                     let (text, color) = match list.get(index) {
                         Some(row) => item(row, c == 0),
-                        None if list.is_empty() && i == 1 => ("Nothing here yet".into(), MUTED),
+                        None if list.is_empty() => (empty_hint(c, i).into(), MUTED),
                         _ => (String::new(), MUTED),
                     };
                     let mark = if picked { "▌" } else { " " };
@@ -211,6 +242,7 @@ pub(super) fn run(
         if height > 1 {
             let keys = match focus {
                 0 => " Tab Tasks   q Quit   ↑↓ Select   + Ready",
+                1 if jobs.is_empty() => " Tab Workers   q Quit   r Refresh",
                 1 => " Enter Open  Tab Crew  q Quit   ↑↓ Select",
                 _ => " Esc Back   q Quit   ↑↓ Scroll   Home/End",
             };
@@ -254,5 +286,35 @@ pub(super) fn run(
             },
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn empty_flow_offers_distinct_actions() {
+        assert!(empty_hint(0, 3).contains("enroll"));
+        assert!(empty_hint(1, 3).contains("submit"));
+        assert!(empty_hint(1, 7).contains("inbox"));
+    }
+
+    #[test]
+    fn waiting_and_assigned_recipients_are_explicit() {
+        let mut job = json!({"worker":"","state":"waiting","events":[],"pin":null});
+        assert!(item(&job, false).0.contains("Unassigned"));
+        assert!(thread(&job, 80).unwrap()[1].contains("To Unassigned"));
+        job["worker"] = json!("alice");
+        job["pin"] = json!({"server":419});
+        let lines = thread(&job, 80).unwrap();
+        assert!(lines[1].contains("To alice"));
+        assert!(lines[2].contains("PID 419"));
+        assert!(
+            item(&json!({"server":419,"name":"alice","stale":true}), true)
+                .0
+                .contains("alice@419")
+        );
     }
 }

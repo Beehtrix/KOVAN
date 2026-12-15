@@ -40,7 +40,7 @@ target/
 | --- | --- | --- |
 | Inspect before opening | `kovan home`, then **p** | Read-only preview |
 | Open an existing pane | Select a pane in Home, then **Enter** | The attached terminal |
-| Keep a list beside an existing workspace | `kovan -L default -t studio desk` | Live right pane, **F9** for the rail, **F10** to return |
+| Keep a list beside an existing workspace | `kovan -L default -t studio desk` | Read-only by default. Use `desk --interactive` for a personal server. **F9** selects the rail and **F10** returns. |
 | Start a managed shell | `kovan start studio` | A session named studio on the kovan socket |
 | Add a sidebar to the current window | `kovan open` inside that tmux window | Your existing pane keeps focus |
 

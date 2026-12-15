@@ -398,7 +398,7 @@ impl Store {
             .filter(|w| w.project == project)
             .map(|w| {
                 let row = scan.live(&w.pin);
-                json!({"name":w.name,"pane":w.pin.id(),"skill":w.skill,"enabled":w.enabled,
+                json!({"name":w.name,"server":w.pin.server,"pane":w.pin.id(),"skill":w.skill,"enabled":w.enabled,
               "source":row.map(|r|r.source.as_str()).unwrap_or("disconnected"),
               "sampled_ms":scan.at,"age_ms":at.saturating_sub(scan.at),"stale":scan.stale(&w.pin),
               "eligible":scan.ready(w)&&self.available(w),
@@ -957,4 +957,19 @@ mod tests {
             assert!(!muted([0, 0], hour));
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn no_completion_before_start_and_no_time_reversal() {
+    let mut job = Job::new("demo", "edit", "author", "review", "Report", 100);
+    job.worker = "reviewer".into();
+    job.state = Accepted;
+    job.heartbeat_ms = 100;
+    assert!(job
+        .advance("result", "reviewer", "1", &["ok", "done", "ref"], 101)
+        .is_err());
+    assert!(job.advance("started", "reviewer", "1", &[], 99).is_err());
+    assert_eq!(job.state, Accepted);
+    assert!(job.outcome.is_empty());
 }

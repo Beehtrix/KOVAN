@@ -28,7 +28,7 @@ Use `-t` with list, open, next, desk, board, task, lane, wait, inbox, handoff, a
 | `kovan` | Open Home outside tmux or a sidebar inside it |
 | `home [--groups FILE]` | Browse available workspaces and preview their panes |
 | `home --groups FILE --json` | Print the grouped inventory once |
-| `desk [--groups FILE]` | Keep the navigator beside the live client |
+| `desk [--groups FILE]` | Read-only desktop. Use `desk --interactive` only on a personal unmanaged server. |
 | `start [--detach] [NAME]` | Start or resume a session, default name main |
 | `demo [--detach]` | Start local examples on a dedicated server |
 | `open` | Add a sidebar to the targeted window if needed |
@@ -46,7 +46,7 @@ Inbox JSON contains `captured_ms` (Unix milliseconds), `scope`, `sessions`, `ite
 kovan -L kovan -t studio wait %5 --until blocked,done --timeout-ms 30000 --json
 ```
 
-Valid wait states are `working`, `blocked`, `idle`, `done` and `down`. Supply a comma-separated list without duplicates. The default budget is 30 seconds. A zero budget expires immediately. A retained exit can match down. A vanished pane is an error. Unknown cannot satisfy a wait. The command observes a current state and can miss short-lived transitions between polls.
+Valid wait states are `working`, `blocked`, `idle`, `done`, `unknown` and `down`. Supply a comma-separated list without duplicates. The default budget is 30 seconds. A zero budget expires immediately. A retained exit can match down. A vanished pane is an error. An explicit wait for unknown can match a live pane whose state cannot be confirmed. Never interpret that match as permission to dispatch. The command observes a current state and can miss short-lived transitions between polls.
 
 | Exit | Interpretation |
 | ---: | --- |
@@ -110,3 +110,18 @@ This example assumes both named servers exist. Alternatively, export on separate
 - `remote [--print] HOST [NAME]` uses SSH and the remote KOVAN executable. The print option only displays the proposed command.
 
 See [data handling](architecture.md) before sharing JSON, screenshots or exports.
+
+## Activity and the read-only desk
+
+The single-server desk uses one lock per user runtime directory and tmux server. A live preview attaches read-only with ignore-size. With no ordinary sizing client, KOVAN lists terminals without attaching. This avoids resizing detached sessions on launch. Recheck dimensions if the last ordinary client leaves during a preview. Run `kovan -S PATH desk --groups FILE --monitor` for a rail that never attaches. Keep one managed preview per server. Machines configured for individual use still have their own interactive SSH path.
+
+To report a background workload, publish one private JSON object at an absolute path supplied in `KOVAN_ACTIVITY_FILE`. An installed build can instead read `lib/kovan/activity.toml` under its installation prefix, with two absolute string fields, `socket` and `file`. Its policy applies only to the matching socket. A fresh observation uses a Unix timestamp in seconds, the exact socket, and a list of unique session/window pairs with nonnegative job counts up to 40. For example, the following snapshot is intentionally expired.
+
+```json
+{"observed_at":1,"socket":"/example/server.sock","seats":[{"session":"studio","window":"review","jobs":1}]}
+```
+
+- `state` combines evidence for list, board, inbox, wait and the rail. Any active background work overrides an otherwise idle or done pane. Blocked and down retain priority. `pane_state` preserves the terminal reading. Check `state_source`, `state_reason`, `activity_observed_at`, `job_count` and `activity_status` for the reason. Missing counts are distinct from zero.
+- An explicitly configured observation must match the socket and be at most 30 seconds old. A missing worker or unavailable feed vetoes an idle assignment. A title without a matching ready prompt is inconclusive. Scroll indicators require returning to the bottom before considering the pane ready. A missing or stale feed cannot authorize work.
+- `roster --local --json` additionally reports unregistered local windows named with a T, number, hyphen and codename. They have `registered=false` and `agent_ready=false`. The optional `codename` in list is a display label. It grants no rights.
+- `list` and `inbox` use the current session unless selected explicitly. `inbox --all --stale` shows pending handoffs at least four hours old. The age in milliseconds and `needs_review` flag are advisory. KOVAN never silently deletes or accepts an old request.

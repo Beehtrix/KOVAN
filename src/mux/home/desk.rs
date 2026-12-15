@@ -24,7 +24,43 @@ fn path(mux: &Mux, sid: &str, id: &str) -> io::Result<String> {
     Ok(format!("{}:{}.{}", p.session, p.window, p.id))
 }
 
-pub(crate) fn open(mux: Mux, groups: Option<&str>) -> io::Result<()> {
+pub(in crate::mux) fn managed(source: &str) -> bool {
+    super::activity::Feed::load().managed(source)
+}
+
+pub(in crate::mux) fn has_sizing_client(mux: &Mux) -> io::Result<bool> {
+    let clients = mux.query(&["-N", "list-clients", "-F", "#{client_flags}"])?;
+    Ok(clients.lines().any(|line| {
+        line.split(',').any(|flag| flag == "attached")
+            && !line
+                .split(',')
+                .any(|flag| matches!(flag, "ignore-size" | "control-mode" | "suspended"))
+    }))
+}
+
+fn desk_lock(mux: &Mux, target: &str) -> io::Result<std::fs::File> {
+    let server = mux.query(&["-N", "display-message", "-p", "-t", target, "#{pid}"])?;
+    let pid = server
+        .parse::<u32>()
+        .map_err(|_| io::Error::other("Missing server identity"))?;
+    let dir = env::var_os("XDG_RUNTIME_DIR")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache")))
+        .ok_or_else(|| io::Error::other("Missing runtime directory"))?
+        .join("kovan")
+        .join(format!("desk-{pid}"));
+    std::fs::create_dir_all(&dir)?;
+    if !std::fs::symlink_metadata(&dir)?.is_dir() {
+        return Err(io::Error::other("Invalid desk directory"));
+    }
+    let lock = std::fs::File::open(dir)?;
+    lock.try_lock()
+        .map_err(|_| io::Error::other("A KOVAN desk is already open for this server"))?;
+    Ok(lock)
+}
+
+pub(crate) fn open(mux: Mux, groups: Option<&str>, interactive: bool) -> io::Result<()> {
     if !io::stdout().is_terminal() || !io::stdin().is_terminal() || env::var_os("TMUX").is_some() {
         return Err(io::Error::other(
             "Run desk from a regular terminal outside tmux",
@@ -45,10 +81,16 @@ pub(crate) fn open(mux: Mux, groups: Option<&str>) -> io::Result<()> {
         .find(|p| p.active && !p.dead)
         .or_else(|| entries.iter().find(|p| !p.dead))
         .ok_or_else(|| io::Error::other("No live pane. Start a shell first."))?;
-    launch(&target, selected.session, selected.id, groups)
+    launch(&target, selected.session, selected.id, groups, interactive)
 }
 
-pub(super) fn launch(mux: &Mux, sid: &str, id: &str, groups: Option<&str>) -> io::Result<()> {
+pub(super) fn launch(
+    mux: &Mux,
+    sid: &str,
+    id: &str,
+    groups: Option<&str>,
+    interactive: bool,
+) -> io::Result<()> {
     let dest = path(mux, sid, id)?;
     let core = crate::core_path();
     let core = core
@@ -61,6 +103,26 @@ pub(super) fn launch(mux: &Mux, sid: &str, id: &str, groups: Option<&str>) -> io
     let source = mux.query(&["display-message", "-p", "-t", &dest, "#{socket_path}"])?;
     if !source.starts_with('/') || source.contains(';') || source.chars().any(char::is_control) {
         return Err(io::Error::other("Invalid source socket"));
+    }
+    let _lock = desk_lock(mux, &dest)?;
+    if interactive && managed(&source) {
+        return Err(io::Error::other(
+            "Managed desks are read-only. Use the authorized input client.",
+        ));
+    }
+    // tmux counts ignore-size clients when there is no normal terminal at all.
+    // Do not become the first client and silently change a detached window.
+    if !interactive && !has_sizing_client(mux)? {
+        let config = if file == "-" {
+            Groups::default()
+        } else {
+            Groups::load(file)?
+        };
+        let standalone = Mux {
+            socket: vec!["-S".into(), source],
+            anchor: None,
+        };
+        return rail::monitor(move || snapshot(&standalone, &config, "", ""));
     }
     let exe = env::current_exe()?;
     let bin = exe
@@ -78,10 +140,16 @@ pub(super) fn launch(mux: &Mux, sid: &str, id: &str, groups: Option<&str>) -> io
     if w < 60 {
         return Err(io::Error::other("Widen terminal to 60 columns for desk"));
     }
-    let width = usize::from(w / 3).clamp(21, 31).to_string();
+    let width = usize::from(w / 3).clamp(21, 38).to_string();
     // The first command attaches the only UI client. All options below
     // belong to its disposable server. The source server receives no options.
-    let result = Command::new(crate::core_path())
+    let mut display = Command::new(crate::core_path());
+    if interactive {
+        display.env_remove("KOVAN_OBSERVER");
+    } else {
+        display.env("KOVAN_OBSERVER", "1");
+    }
+    let result = display
         .env_remove("TMUX")
         .env_remove("TMUX_PANE")
         .args([
@@ -104,7 +172,9 @@ pub(super) fn launch(mux: &Mux, sid: &str, id: &str, groups: Option<&str>) -> io
             "-S",
             &source,
             "attach-session",
-            "-E",
+            if interactive { "-E" } else { "-Er" },
+            "-f",
+            "ignore-size",
             "-t",
             &dest,
             ";",
@@ -124,6 +194,10 @@ pub(super) fn launch(mux: &Mux, sid: &str, id: &str, groups: Option<&str>) -> io
             "set-option",
             "prefix2",
             "None",
+            ";",
+            "set-option",
+            "set-titles",
+            "off",
             ";",
             "set-option",
             "mouse",
@@ -232,27 +306,48 @@ impl Connection {
     }
     fn snapshot(&self, groups: &Groups) -> io::Result<Vec<Item>> {
         let (sid, pane) = self.check()?;
-        let mut out = Vec::new();
-        for s in groups.arrange(read(&self.inside.socket)?) {
-            for p in s.panes {
-                let label = pretty(&p);
-                let active = s.sid == sid && p.id == pane;
-                let state = if p.agent.is_none() && p.state == "unknown" {
-                    "shell".into()
-                } else {
-                    p.state
-                };
-                out.push(Item {
-                    label,
-                    active,
-                    state,
-                    key: format!("{}/{}", s.sid, p.id),
-                    group: s.name.clone(),
-                });
-            }
-        }
-        Ok(out)
+        snapshot(&self.inside, groups, &sid, &pane)
     }
+}
+
+pub(crate) fn monitor(mux: Mux, file: &str) -> io::Result<()> {
+    let config = Groups::load(file)?;
+    rail::monitor(move || snapshot(&mux, &config, "", ""))
+}
+
+fn snapshot(source: &Mux, groups: &Groups, sid: &str, pane: &str) -> io::Result<Vec<Item>> {
+    let mut out = Vec::new();
+    for s in groups.arrange(read(&source.socket)?) {
+        for p in s.panes {
+            let label = pretty(&p);
+            let active = s.sid == sid && p.id == pane;
+            let state = if p.agent.is_none() && p.state == "unknown" {
+                "shell".into()
+            } else {
+                p.state
+            };
+            let mut item = Item {
+                jobs: None,
+                label,
+                active,
+                state,
+                key: format!("{}/{}", s.sid, p.id),
+                group: s.name.clone(),
+            };
+            item.jobs = p.activity.job_count;
+            if p.agent.is_some() {
+                if p.activity.activity_status == "unmapped" {
+                    item.label = format!("◇ {}", item.label);
+                } else if p.activity.activity_status == "unavailable" {
+                    item.label = format!("? {}", item.label);
+                } else if item.state == "unknown" && p.detail == "osc_title_idle" {
+                    item.label = format!("{} ?", item.label);
+                }
+            }
+            out.push(item);
+        }
+    }
+    Ok(out)
 }
 pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
     let anchor = mux
@@ -304,7 +399,44 @@ pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
         pid: fields[2].into(),
     };
     let worker = conn.clone();
-    let result = rail::run(move || worker.snapshot(&config), |key| conn.activate(key));
+    // A newly maximized terminal can report the pre-maximize width at launch.
+    // Resize only our own display pane, once per change of the outer window.
+    let mut previous_width = 0;
+    let result = rail::run(
+        move || {
+            let pane = worker
+                .outside
+                .anchor
+                .as_deref()
+                .ok_or_else(|| io::Error::other("Missing rail"))?;
+            let dimensions = worker.outside.query(&[
+                "display-message",
+                "-p",
+                "-t",
+                pane,
+                "#{window_width} #{pane_width}",
+            ])?;
+            if let Some((full, current)) = dimensions.split_once(' ') {
+                if let (Ok(full), Ok(current)) = (full.parse::<usize>(), current.parse::<usize>()) {
+                    if full >= 60 && full != previous_width {
+                        let target = (full / 3).clamp(21, 38);
+                        if current != target {
+                            worker.outside.query(&[
+                                "resize-pane",
+                                "-t",
+                                pane,
+                                "-x",
+                                &target.to_string(),
+                            ])?;
+                        }
+                        previous_width = full;
+                    }
+                }
+            }
+            worker.snapshot(&config)
+        },
+        |key| conn.activate(key),
+    );
     if conn.check().is_ok() {
         let _ = conn.outside.query(&["detach-client", "-s", "desk"]);
     }

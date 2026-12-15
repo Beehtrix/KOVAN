@@ -20,14 +20,14 @@ reject() { if "$@" >"$root/out" 2>&1; then echo "unexpected success $*"; exit 1;
 f enroll alice verify %0 >/dev/null
 f submit job1 owner verify "Review docs" |jq -e '.state=="waiting"' >/dev/null
 f tick |jq -e '.workers[0].state=="working" and .jobs[0].state=="waiting"' >/dev/null
-start=$(date +%s%3N)
+start=$(python3 -c 'import time; print(time.monotonic_ns()//1000000)')
 touch "$root/idle"
 for i in {1..50}; do
     if f tick |jq -e '.jobs[0].state=="recorded"' >/dev/null; then break; fi
     sleep .05
 done
 f status |jq -e '.workers[0].state=="idle" and .workers[0].age_ms>=0 and .jobs[0].worker=="alice"' >/dev/null
-echo "PASS  observed transition and assignment in $(($(date +%s%3N)-start)) ms"
+echo "PASS  observed transition and assignment in $(($(python3 -c 'import time; print(time.monotonic_ns()//1000000)')-start)) ms"
 f submit job1 owner verify "Review docs" |jq -e '.state=="recorded"' >/dev/null
 reject f submit job1 owner verify "Conflict"
 reject f started job1 alice 1
@@ -90,6 +90,20 @@ via mail lead |jq -e '[.items[].event.kind]|map(select(.=="result"))|length==1' 
 via read once lead 6 >/dev/null
 via mail lead | jq -e '.unread==0' >/dev/null
 echo 'PASS  paused worker, retries, duplicate requests, competing workers and result acknowledgement'
+export KOVAN_ACTIVITY_FILE="$root/activity.json"
+stamp=$(date +%s)
+printf '{"observed_at":%s,"socket":"%s","seats":[{"session":"review","window":"reader","jobs":1}]}\n' "$stamp" "$socket" >"$KOVAN_ACTIVITY_FILE"
+t rename-window -t review: reader
+"$bin" -S "$socket" -t review list |jq -e '.[0]|.pane_state=="idle" and .state=="working" and .job_count==1 and .activity_status=="fresh"' >/dev/null
+"$bin" -S "$socket" -t review board --print |grep -F '[working]'
+"$bin" -S "$socket" -t review wait %0 --until working --timeout-ms 3000 --json | jq -e '.matched' >/dev/null
+f submit background owner verify Busy | jq -e '.state=="waiting"' >/dev/null
+printf '{"observed_at":1,"socket":"%s","seats":[]}\n' "$socket" >"$KOVAN_ACTIVITY_FILE"
+"$bin" -S "$socket" -t review wait %0 --until unknown --timeout-ms 3000 --json |jq -e '.state=="unknown" and .matched' >/dev/null
+f tick |jq -e '.jobs[-1].state=="waiting" and (.workers[0].eligible|not)' >/dev/null
+unset KOVAN_ACTIVITY_FILE
+echo 'PASS  list, board, wait, activity expiry and dispatch agree'
+
 t kill-session -t '=review'
 trap - EXIT
 f status |jq -e '.workers[0].stale and (.workers[0].eligible|not)' >/dev/null

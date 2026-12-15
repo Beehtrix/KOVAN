@@ -40,7 +40,7 @@ Use this candidate's checkout for the commands below. Check the installed versio
 Use a regular terminal outside tmux. You need **Rust 1.89+**, Cargo, Git, make, a C compiler, pkg-config, bison, and the libevent and ncurses development files. KOVAN builds its own tmux 3.8a client from the source snapshot in this repository.
 
 ```sh
-git clone https://github.com/umitkacar/KOVAN.git
+git clone --branch queue/005-desktop-flow https://github.com/umitkacar/KOVAN.git
 cd KOVAN
 cargo fetch --locked
 make
@@ -70,7 +70,7 @@ For a persistent user installation, run `make install` after the initial Cargo f
 
 ## Compare workspaces
 
-**KOVAN, Orca and T3 Code cover all 19 desktop checks.** These scores measure documented features. The comparison includes a two-computer test of KOVAN. We have not established a head-to-head performance lead.
+**KOVAN, Orca and T3 Code each document support for 19 of 19 desktop checks.** These scores measure documented features. The comparison includes a two-computer test of KOVAN. We have not established a head-to-head performance lead.
 
 | Desktop workspace | Checks met | What to try |
 | --- | ---: | --- |
@@ -79,11 +79,13 @@ For a persistent user installation, run `make install` after the initial Cargo f
 | T3 Code | 19 / 19 | Delegate within threads and wait for child work to settle. |
 | cmux | 18 / 19 | Navigate unread notifications and linked agents. |
 | Herdr | 16 / 19 | Manage persistent terminals across saved hosts. |
-| tmux | 8 / 19 | Split terminals, monitor activity and reconnect. |
+| tmux | 9 / 19 | Split terminals, monitor activity and reconnect. |
 
 [Current evidence and measurements](docs/competition.md) · [Choose your own checks](docs/compare.html) · [Network test](docs/network-test.md)
 
 The desktop view excludes mobile interaction for every project. The original 20-check view remains available below. In a Linux trial on two computers with three identically numbered panes, **5 of 5** test markers reached only the intended pane. A remote application endpoint was temporarily unavailable while SSH stayed connected.
+
+The browser requires Linux and WebKitGTK. Pull request inspection requires an authenticated GitHub CLI. [First-run and launch evidence](docs/competition.md) is listed separately.
 
 ![Desktop comparison showing the six first-party workspaces and interactive check filters](docs/desktop-comparison.png)
 
@@ -143,7 +145,7 @@ The examples use their own `kovan-demo` socket and `demo` session. Reserve that 
 
 ### One window, two surfaces
 
-Use `kovan` to pick a terminal. The team list stays on the left while a **real tmux client** on the right accepts your typing. Click a different terminal in the rail to switch the existing client. The originating agent processes and pane IDs stay intact.
+Use `kovan` to pick a terminal. The team list stays on the left. A single-server desk opens read-only by default. If no normal client supplies a size, KOVAN shows a monitor without attaching. The source process and pane IDs stay intact. On a personal server, choose `desk --interactive` for typing. The managed activity configuration disables that option on the configured socket.
 
 - **F9** moves focus to the rail. Type **/** to search and **Enter** to switch. **F10** returns to the terminal.
 - **Ctrl-b d** detaches the right client. Press **q** in the rail to close the view. Use **Ctrl-b** with your own binding if you changed the prefix.
@@ -255,7 +257,7 @@ kovan history --json
 ```
 
 - **Inbox** orders blocked panes, retained exits, open requests and completions. It omits handoff notes and raw screen text. Use `-t SESSION` for one session or `inbox --all` for one server. Incomplete scans return nonzero.
-- **Wait** accepts one or more of `working,idle,blocked,done,down`. It exits with 0 on a match, 124 on timeout (default 30 seconds) and 1 on errors, including a missing pane. Only a retained exit counts as `down`.
+- **Wait** accepts one or more of `working,idle,blocked,done,down,unknown`. It exits with 0 on a match, 124 on timeout (default 30 seconds) and 1 on errors, including a missing pane. Only a retained exit counts as `down`.
 - **Handoff** supports `discover`, `build` (default), `verify` and `decide`. The stages are labels. An operator can pass a task between different tools without granting execution rights. Use `kovan cancel ID` to close a request, including an old one after server shutdown. Cancellation never clears a pane.
 - **Recovery** uses `kovan restore ID %7` to copy the title to an empty pane and record the parent ID. Inspect the note in history. Agent conversations, processes and shell state are never restored. Each restore creates a separate record. If an interrupted update shows `assigning`, inspect the destination and retry `kovan accept ID` on that record to reconcile it.
 - **Storage** uses `$XDG_STATE_HOME/kovan/handoffs.json` or `~/.local/state/kovan/handoffs.json`. This private, plain-text file contains titles, notes, stages, timestamps and local target identifiers. Keep sensitive data out of notes. History spans local servers. With `-t`, history filters by the recorded session name even offline, while the live inbox follows session renames.

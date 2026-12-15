@@ -1,0 +1,287 @@
+//! An optional local activity feed can veto idle, never grant readiness.
+use super::super::journal::printable;
+use serde::Serialize;
+use std::{env, fs, io::Read, path::Path};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    socket: String,
+    file: String,
+}
+
+#[derive(Default, Serialize, Debug)]
+pub(in crate::mux) struct Reading {
+    pub(in crate::mux) pane_state: String,
+    codename: Option<String>,
+    pub(in crate::mux) job_count: Option<usize>,
+    pub(in crate::mux) activity_status: &'static str,
+    pub(in crate::mux) activity_observed_at: Option<u64>,
+    pub(in crate::mux) state_source: &'static str,
+    pub(in crate::mux) state_reason: String,
+    #[serde(skip)]
+    effective: String,
+}
+impl Reading {
+    pub(in crate::mux) fn effective(&self) -> &str {
+        &self.effective
+    }
+    pub(in crate::mux) fn permits_idle(&self) -> bool {
+        self.pane_state == "idle"
+            && self.effective == "idle"
+            && (self.activity_status == "disabled"
+                || (self.activity_status == "fresh" && self.job_count == Some(0)))
+    }
+}
+#[derive(Default)]
+pub(in crate::mux) struct Feed {
+    enabled: bool,
+    socket: Option<String>,
+    activity: Option<Activity>,
+}
+impl Feed {
+    pub(in crate::mux) fn managed(&self, socket: &str) -> bool {
+        self.enabled && self.socket.as_deref().is_none_or(|s| s == socket)
+    }
+    pub(in crate::mux) fn load() -> Self {
+        if let Some(path) = env::var_os("KOVAN_ACTIVITY_FILE") {
+            return Self {
+                enabled: true,
+                socket: None,
+                activity: Activity::load(Path::new(&path)),
+            };
+        }
+        let Some(config) = env::current_exe().ok().and_then(|p| {
+            p.parent()?
+                .parent()
+                .map(|dir| dir.join("lib/kovan/activity.toml"))
+        }) else {
+            return Self::default();
+        };
+        match fs::symlink_metadata(&config) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Ok(meta) if meta.is_file() && meta.len() <= 8192 => {
+                let Some(c) = fs::read_to_string(config)
+                    .ok()
+                    .and_then(|raw| toml::from_str::<Config>(&raw).ok())
+                else {
+                    return Self {
+                        enabled: true,
+                        ..Default::default()
+                    };
+                };
+                Self {
+                    enabled: true,
+                    socket: Some(c.socket),
+                    activity: Activity::load(Path::new(&c.file)),
+                }
+            }
+            _ => Self {
+                enabled: true,
+                ..Default::default()
+            },
+        }
+    }
+
+    pub(in crate::mux) fn reading(
+        &self,
+        socket: &str,
+        session: &str,
+        window: &str,
+        state: &str,
+        detail: &str,
+    ) -> Reading {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let enabled = self.enabled && self.socket.as_deref().is_none_or(|s| s == socket);
+        let feed = self
+            .activity
+            .as_ref()
+            .filter(|a| enabled && a.valid(socket, now));
+        let count = feed.and_then(|a| a.count(session, window));
+        let status = if !enabled {
+            "disabled"
+        } else if count.is_some() {
+            "fresh"
+        } else if feed.is_some() {
+            "unmapped"
+        } else {
+            "unavailable"
+        };
+        let (effective, source, reason) =
+            if count.is_some_and(|n| n > 0) && !matches!(state, "blocked" | "down") {
+                ("working", "background", "active_background_jobs")
+            } else if enabled && count.is_none() && state == "idle" {
+                (
+                    "unknown",
+                    "activity",
+                    if feed.is_some() {
+                        "unmapped_worker"
+                    } else {
+                        "activity_unavailable"
+                    },
+                )
+            } else if state == "unknown" && detail == "osc_title_idle" {
+                (state, "pane", "idle_title_without_empty_composer")
+            } else {
+                (
+                    state,
+                    if detail == "pane_report" {
+                        "report"
+                    } else {
+                        "pane"
+                    },
+                    detail,
+                )
+            };
+        Reading {
+            pane_state: state.into(),
+            codename: window
+                .split_once('-')
+                .filter(|(prefix, name)| {
+                    prefix
+                        .strip_prefix('T')
+                        .is_some_and(|n| n.parse::<u32>().is_ok())
+                        && super::super::session_name(name).is_ok()
+                })
+                .map(|(_, name)| name.to_owned()),
+            job_count: count,
+            activity_status: status,
+            activity_observed_at: feed.map(|a| a.observed_at),
+            state_source: source,
+            state_reason: reason.into(),
+            effective: effective.into(),
+        }
+    }
+}
+
+use serde::Deserialize;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    session: String,
+    window: String,
+    jobs: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Activity {
+    observed_at: u64,
+    socket: String,
+    seats: Vec<Entry>,
+}
+
+impl Activity {
+    fn load(path: &Path) -> Option<Self> {
+        if !path.is_absolute() || !fs::symlink_metadata(path).ok()?.is_file() {
+            return None;
+        }
+        let mut data = vec![];
+        fs::File::open(path)
+            .ok()?
+            .take(65537)
+            .read_to_end(&mut data)
+            .ok()?;
+        if data.len() > 65536 {
+            return None;
+        }
+        serde_json::from_slice(&data).ok()
+    }
+
+    fn valid(&self, socket: &str, now: u64) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        self.socket == socket
+            && now
+                .checked_sub(self.observed_at)
+                .is_some_and(|age| age <= 30)
+            && self.seats.iter().all(|e| {
+                printable(&e.session, 256)
+                    && printable(&e.window, 256)
+                    && e.jobs <= 40
+                    && seen.insert((&e.session, &e.window))
+            })
+    }
+
+    pub(super) fn count(&self, session: &str, window: &str) -> Option<usize> {
+        self.seats
+            .iter()
+            .find(|e| e.session == session && e.window == window)
+            .map(|e| e.jobs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample(jobs: usize) -> Feed {
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        Feed {
+            enabled: true,
+            socket: None,
+            activity: Some(Activity {
+                observed_at: at,
+                socket: "s".into(),
+                seats: vec![Entry {
+                    session: "alpha".into(),
+                    window: "T1-agent".into(),
+                    jobs,
+                }],
+            }),
+        }
+    }
+    #[test]
+    fn positive_jobs_veto_idle_and_preserve_attention() {
+        let data = sample(2);
+        for state in ["idle", "unknown", "done", "working", "blocked", "down"] {
+            let read = data.reading("s", "alpha", "T1-agent", state, "test");
+            assert_eq!(read.pane_state, state);
+            assert_eq!(read.job_count, Some(2));
+            assert_eq!(
+                read.effective(),
+                if matches!(state, "blocked" | "down") {
+                    state
+                } else {
+                    "working"
+                }
+            );
+            assert!(!read.permits_idle());
+        }
+        assert!(sample(0)
+            .reading("s", "alpha", "T1-agent", "idle", "test")
+            .permits_idle());
+    }
+    #[test]
+    fn missing_old_or_ambiguous_evidence_cannot_grant_capacity() {
+        let mut data = sample(0);
+        for (socket, session, window) in [
+            ("other", "alpha", "T1-agent"),
+            ("s", "alpha", "T2-agent"),
+            ("s", "beta", "T1-agent"),
+        ] {
+            assert!(!data
+                .reading(socket, session, window, "idle", "test")
+                .permits_idle());
+        }
+        let entry = data.activity.as_mut().unwrap();
+        let tick = entry.observed_at;
+        assert!(entry.valid("s", tick + 30));
+        assert!(!entry.valid("s", tick + 31));
+        assert!(!entry.valid("s", tick - 1));
+        entry.seats.push(Entry {
+            session: "alpha".into(),
+            window: "T1-agent".into(),
+            jobs: 0,
+        });
+        assert!(!data
+            .reading("s", "alpha", "T1-agent", "idle", "test")
+            .permits_idle());
+    }
+}

@@ -51,7 +51,7 @@ pub(super) fn detect(
             cache
                 .get(&key)
                 .filter(|v| {
-                    v.at.elapsed() < Duration::from_secs(10)
+                    v.at.elapsed() < Duration::from_millis(800)
                         && v.token == row.generation
                         && v.title == row.title
                 })
@@ -96,6 +96,8 @@ mod tests {
             anchor: None,
         };
         let mut e = Entry {
+            session_name: "test",
+            socket_path: "test",
             session: "$1",
             window: "@1",
             id: "%1",

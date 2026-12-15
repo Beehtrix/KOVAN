@@ -150,6 +150,8 @@ struct Row {
     source: String,
     #[serde(skip)]
     safe_idle: bool,
+    #[serde(skip)]
+    window: String,
 }
 #[derive(Serialize, Deserialize)]
 struct Inventory {
@@ -168,6 +170,7 @@ fn scan_inventory(mux: &Mux, selected: Option<&[&Pin]>) -> io::Result<Inventory>
     );
     let raw = mux.query(&["-N", "list-panes", "-a", "-F", &format])?;
     let mut panes = vec![];
+    let feed = super::home::activity::Feed::load();
     let bad = || io::Error::other("invalid pane inventory");
     let now = lifecycle::now();
     for line in raw.lines() {
@@ -191,7 +194,7 @@ fn scan_inventory(mux: &Mux, selected: Option<&[&Pin]>) -> io::Result<Inventory>
         if selected.is_some_and(|pins| !pins.contains(&&pin)) {
             continue;
         }
-        let p = mux.classify_entry(&e, now, Duration::from_secs(2));
+        let p = mux.classify_entry(&e, now, Duration::from_secs(2), &feed);
         let state = if p.agent.is_none() && p.state == "unknown" {
             "shell".to_owned()
         } else {
@@ -201,6 +204,7 @@ fn scan_inventory(mux: &Mux, selected: Option<&[&Pin]>) -> io::Result<Inventory>
         // A report or title may update the UI, but cannot establish availability.
         let safe_idle = selected.is_some()
             && state == "idle"
+            && p.activity.permits_idle()
             && !e.sample
             && !e.in_mode
             && p.task.is_empty()
@@ -209,8 +213,9 @@ fn scan_inventory(mux: &Mux, selected: Option<&[&Pin]>) -> io::Result<Inventory>
                     .is_ok_and(|screen| flow::empty_composer(kind, &screen))
             });
         panes.push(Row {
-            source: p.detail,
+            source: p.activity.state_source.to_owned(),
             safe_idle,
+            window: e.window_name.to_owned(),
             session,
             name: clean(&p.name),
             state,
@@ -383,8 +388,18 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
     match (op, args) {
         ("flow", args) => flow::run(mux, args),
         ("machine-flow", []) => flow::receive(mux),
+        ("machines", ["--help" | "-h"]) => {
+            println!(
+                "kovan machines FILE [--json]   Show configured endpoints and pane identities"
+            );
+            Ok(())
+        }
         ("machines", [file]) => list(file, false),
         ("machines", [file, "--json"]) => list(file, true),
+        ("roster", ["--local"]) => roster::list_with_local(mux, false),
+        ("roster", ["--local", "--json"] | ["--json", "--local"]) => {
+            roster::list_with_local(mux, true)
+        }
         ("roster", []) => roster::list(false),
         ("roster", ["--json"]) => roster::list(true),
         ("desk", [file]) => desk::open(file, false),
@@ -399,9 +414,18 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
         ("machine-join", [encoded]) => {
             let p = Pin::parse(encoded)?;
             check_target(mux, &p)?;
+            let socket =
+                mux.query(&["display-message", "-p", "-t", &p.dest(), "#{socket_path}"])?;
+            let locked = super::home::desk::managed(&socket);
             Err(Command::new(crate::core_path())
                 .args(&mux.socket)
-                .args(["-N", "attach-session", "-E", "-t", &p.dest()])
+                .args([
+                    "-N",
+                    "attach-session",
+                    if locked { "-Er" } else { "-E" },
+                    "-t",
+                    &p.dest(),
+                ])
                 .env_remove("TMUX")
                 .env_remove("TMUX_PANE")
                 .exec())

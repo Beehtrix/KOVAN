@@ -50,6 +50,57 @@ fn read() -> io::Result<Vec<Seat>> {
     }
     Ok(rows)
 }
+pub(super) fn list_with_local(mux: &super::Mux, json: bool) -> io::Result<()> {
+    let seats = read()?;
+    let mut rows: Vec<_> = seats
+        .iter()
+        .map(|s| {
+            let mut value = serde_json::json!(s);
+            value["registered"] = true.into();
+            value
+        })
+        .collect();
+    let mut seen: std::collections::HashSet<String> =
+        seats.iter().map(|s| s.codename.clone()).collect();
+    for row in super::inventory(mux)?.panes {
+        if !row.available || row.state == "shell" {
+            continue;
+        }
+        let Some((prefix, name)) = row.window.split_once('-') else {
+            continue;
+        };
+        if !prefix
+            .strip_prefix('T')
+            .is_some_and(|n| n.parse::<u32>().is_ok())
+            || super::session_name(name).is_err()
+            || !seen.insert(name.into())
+        {
+            continue;
+        }
+        rows.push(serde_json::json!({"codename":name,"role":"local-only","registered":false,"agent_ready":false,
+           "terminal_backend":"tmux","alive":false,"pane_present":true,"session":row.session}));
+    }
+    if json {
+        println!("{}", serde_json::to_string(&rows)?)
+    } else {
+        for s in &seats {
+            println!(
+                "{} · {} · {} · {}",
+                s.codename,
+                s.role,
+                s.terminal_backend,
+                s.state()
+            )
+        }
+        for row in &rows[seats.len()..] {
+            println!(
+                "{} · local only · unregistered",
+                row["codename"].as_str().unwrap_or_default()
+            )
+        }
+    }
+    Ok(())
+}
 pub(super) fn list(json: bool) -> io::Result<()> {
     let seats = read()?;
     if json {
@@ -88,6 +139,7 @@ impl Monitor {
         let data = self.0.lock().unwrap();
         let mut push = |label: &str, state: &str| {
             items.push(Item {
+                jobs: None,
                 key: format!("@roster/{}", items.len()),
                 label: label.into(),
                 group: "Roster · read only".into(),

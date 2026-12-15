@@ -43,7 +43,7 @@ Use the GUI in a fresh terminal. When sharing a display, agree on a single perso
 | Enlarge, shrink and reset the font | Text changes without changing a global profile |
 | Run `kovan -L kovan-demo -t demo board --print` in a second shell | The same example panes are represented |
 | Open Home and select **p** on a disposable shell | Preview stays read-only |
-| Use desk with two disposable shells | Type harmless sample text, switch and return. Only the intended shell receives it |
+| Use `desk --interactive` with two disposable shells | Type harmless sample text, switch and return. Only the intended shell receives it |
 | Reduce the window width and widen it | Navigation remains usable. Record the direct-attach fallback for narrow windows |
 | Detach the view and reconnect | The original shell processes remain available |
 | Open the HTML tour and comparison locally | Search, filters and reset work without network access |
@@ -71,3 +71,7 @@ PATH="$PWD/target/core:$PATH" KOVAN_BIN="$PWD/target/release/kovan" python3 -IB 
 ```
 
 The optional [two-computer test](network-test.md) requires dedicated disposable terminals. For the interactive Flow desk, open a task, check that the mail cursor stays unchanged, add an event from another shell, and verify the thread updates. Return with Esc, switch columns with Tab, resize to 39×9, quit with q and compare terminal settings before and after.
+
+## Observer regression checks
+
+[Read-only test](../tests/readonly.sh) verifies a detached server stays detached. With a normal client present, the preview must have both client flags, preserve the source dimensions before and after switching, ignore typed markers and refuse a second desk. [Flow tests](../tests/flow.sh) include an idle terminal with positive job count, stale activity and an explicit wait for unknown. Use a private test server for every input scenario.

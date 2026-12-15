@@ -123,6 +123,28 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
     } else {
         screen
     };
+    // A visible scroll indicator means the rendered composer may be historical.
+    if id == "codex"
+        && screen
+            .lines()
+            .rev()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .take(12)
+            .any(|line| {
+                matches!(
+                    line,
+                    "New activity · ↓ Back to bottom · esc"
+                        | "↓ Back to bottom · esc"
+                        | "↓ Back to bottom"
+                        | "Back to bottom"
+                        | "Earlier messages available"
+                        | "Earlier messages available · ↓ Back to bottom · esc"
+                )
+            })
+    {
+        return ("blocked".into(), "codex_scrolled".into());
+    }
     let (state, rule) = manifest::evaluate(
         id,
         manifest::DetectionInput {
@@ -131,6 +153,52 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
             osc_progress: "",
         },
     );
+    if id == "codex" && !matches!(state, "working" | "blocked") && rule != "transcript_viewer" {
+        let recent: Vec<_> = screen
+            .lines()
+            .rev()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .take(9)
+            .collect();
+        if let Some(prompt) = recent.iter().position(|line| line.starts_with('›')) {
+            let active_hint = recent[..prompt].iter().any(|s| {
+                s.ends_with("· esc to interrupt")
+                    || s.strip_prefix("← for agents · esc to interrupt")
+                        .is_some_and(|rest| rest.trim_start().starts_with('⚠'))
+            });
+            let timer = recent[prompt + 1..]
+                .iter()
+                .find(|s| !s.starts_with("────") || !s.chars().all(|c| c == '─'))
+                .is_some_and(|s| s.starts_with("• Working (") && s.ends_with("esc to interrupt)"));
+            if active_hint || timer {
+                return ("working".into(), "codex_active_footer".into());
+            }
+        }
+    }
+    // Only consider a running goal at the live footer. Visible approval
+    // prompts and the scroll marker above keep precedence.
+    if id == "codex"
+        && state != "blocked"
+        && screen
+            .lines()
+            .rev()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .take(3)
+            .any(|row| {
+                static GOAL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+                GOAL.get_or_init(|| {
+                    regex::Regex::new(
+                        r"(?:^|[·•]\s*)Pursuing goal \([0-9]+[hms](?: [0-9]+[ms])*\)(?:$|\s+·)",
+                    )
+                    .unwrap()
+                })
+                .is_match(row)
+            })
+    {
+        return ("working".into(), "codex_pursuing_goal".into());
+    }
     // A title can lag a newly displayed approval dialog or transcript viewer.
     if rule == "osc_title_working" && matches!(id, "claude" | "codex" | "qwen" | "hermes" | "amp") {
         let (screen_state, screen_rule) = manifest::evaluate(
@@ -490,4 +558,76 @@ mod tests {
         let screen = "│ Allow execution\nEsc to cancel";
         assert_eq!(classify("gemini", screen, "").0, "blocked");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn active_scroll_marker_supersedes_a_ready_footer() {
+    let composer =
+        "› Ask Codex to do anything\n──────────────\nGPT-6 · project\n· medium\n? for shortcuts";
+    let marker = "New activity · ↓ Back to bottom · esc";
+    assert_eq!(classify("codex", composer, "").0, "idle");
+    assert_eq!(
+        classify("codex", &format!("  {marker}\n\n{composer}"), ""),
+        ("blocked".into(), "codex_scrolled".into())
+    );
+    assert_eq!(
+        classify(
+            "codex",
+            &format!("Documentation for {marker}\n{composer}"),
+            ""
+        )
+        .0,
+        "idle"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn goal_progress_and_scroll_are_never_ready() {
+    let base =
+        "› Ask Codex to do anything\nGPT-6.x Astra · demo · medium\n← to return · ? for shortcuts";
+    let current = format!("Goal achieved\n{base} · Pursuing goal (47s)");
+    assert_eq!(classify("codex", &current, "").0, "working");
+    for marker in [
+        "Earlier messages available",
+        "↓ Back to bottom",
+        "Back to bottom",
+    ] {
+        assert_eq!(
+            classify("codex", &format!("{marker}\n{base}"), "").0,
+            "blocked"
+        );
+    }
+    assert_eq!(
+        classify("codex", &format!("Pursuing goal (47s)\n{base}"), "").0,
+        "working"
+    );
+    assert_eq!(
+        classify(
+            "codex",
+            &format!("Pursuing goal (47s)\n• Completed review\n{base}"),
+            ""
+        )
+        .0,
+        "idle"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn codex_rule_separated_activity_without_a_title() {
+    let base="──────────\n› Ask Codex to do anything\n──────────\nExample · GPT-6 high · medium\n← for agents · ? for shortcuts";
+    let active = format!("• Working (4s • esc to interrupt)\n{base}");
+    assert_eq!(classify("codex", &active, "").0, "working");
+    assert_eq!(
+        classify(
+            "codex",
+            &base.replace("? for shortcuts", "esc to interrupt"),
+            ""
+        )
+        .0,
+        "working"
+    );
+    assert_eq!(classify("codex", base, "").0, "idle");
 }

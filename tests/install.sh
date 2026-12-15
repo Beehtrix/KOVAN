@@ -2,11 +2,20 @@
 set -euo pipefail
 unset TMUX TMUX_PANE
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
-root=$(mktemp -d "${TMPDIR:-/tmp}/kv-inst.XXXXXX")
+base=${TMPDIR:-/tmp}
+if [[ $base != /* || $(printf '%s' "$base" | wc -c) -gt 64 ]]; then base=/tmp; fi
+root=$(mktemp -d "$base/kv-inst.XXXXXX")
 export HOME="$root" SHELL=/bin/sh TMUX_TMPDIR="$root"
 prefix="$root/with spaces"
 bash scripts/install.sh "$bin" "$prefix"
 expected=$("$bin" --version)
+version=${expected#kovan }
+version=${version%% *}
+doc="$prefix/share/doc/kovan/$version"
+for file in LICENSE NOTICE THIRD_PARTY.md vendor/tmux/COPYING licenses/*; do
+    cmp "$file" "$doc/$file"
+    [[ -r "$doc/$file" && ! -x "$doc/$file" ]]
+done
 installed="$prefix/bin/kovan"
 [[ $("$installed" --version) == "$expected" ]]
 socket="$root/i.sock"
@@ -19,4 +28,17 @@ mkdir -p "$root/occupied/bin"
 echo 'unrelated' > "$root/occupied/bin/kovan"
 if bash scripts/install.sh "$bin" "$root/occupied" >/dev/null 2>&1; then exit 1; fi
 [[ $(cat "$root/occupied/bin/kovan") == unrelated ]]
-echo 'PASS  user install, embedded core, spaces, repeat install and unrelated file preserved'
+# A conflict in the notices must fail before either executable is installed.
+conflict="$root/conflict/share/doc/kovan/$version"
+mkdir -p "$conflict/licenses"
+printf 'preserve' > "$conflict/licenses/tmux-COPYING"
+if bash scripts/install.sh "$bin" "$root/conflict" >/dev/null 2>&1; then exit 1; fi
+[[ $(cat "$conflict/licenses/tmux-COPYING") == preserve ]]
+[[ ! -e "$root/conflict/bin/kovan" && ! -e "$root/conflict/lib/kovan/tmux" && ! -e "$conflict/LICENSE" ]]
+# Existing documentation for an unrelated version must survive.
+mkdir -p "$root/older/share/doc/kovan/previous"
+echo keep > "$root/older/share/doc/kovan/previous/NOTICE"
+bash scripts/install.sh "$bin" "$root/older" >/dev/null
+cmp NOTICE "$root/older/share/doc/kovan/$version/NOTICE"
+[[ $(cat "$root/older/share/doc/kovan/previous/NOTICE") == keep ]]
+echo 'PASS  user install, core, versioned notices, spaces, repeat install and conflict preservation'

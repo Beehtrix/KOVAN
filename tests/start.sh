@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 unset TMUX TMUX_PANE
-dir=$(mktemp -d "${TMPDIR:-/tmp}/kv-start.XXXXXX")
+# Keep the full socket path below macOS's 104-byte limit. Count bytes,
+# since an inherited TMPDIR may contain multibyte characters.
+base=${TMPDIR:-/tmp}
+if [[ $base != /* || $(printf '%s' "$base" | wc -c) -gt 64 ]]; then base=/tmp; fi
+dir=$(mktemp -d "$base/kv-start.XXXXXX")
 socket="$dir/test.sock"
 bin=${KOVAN_BIN:-./target/debug/kovan}
 export HOME="$dir" SHELL=/bin/sh

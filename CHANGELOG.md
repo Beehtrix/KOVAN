@@ -1,5 +1,12 @@
 # KOVAN changelog
 
+## 0.9.0-alpha.2 · desktop candidate
+
+- Open a single-server desk read-only by default. Keep detached servers detached, check explicit socket ownership and leave interactive access opt-in.
+- Combine terminal state and background activity in one observation, with separate evidence for each. Veto idle dispatch on stale evidence.
+- Recognize nested foreground wrappers, scrolled views, running goals and separated Codex progress lines. Add explicit unknown waits and handoff age.
+- Include license files on user installation, force UTF-8 output for tmux queries and improve first-use guidance. See [CLI details](docs/cli.md#activity-and-the-read-only-desk).
+
 ## 0.9.0-alpha.1 · desktop candidate
 
 - Add a [task desk](docs/flow.md) with scoped enrollment, delivery receipts, explicit starts, questions, reminders, result review and linked retries.

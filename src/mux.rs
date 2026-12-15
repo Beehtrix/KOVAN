@@ -24,9 +24,11 @@ use wait_timeout::ChildExt;
 
 const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan                                Home outside tmux, sidebar inside tmux
-  kovan desk [--groups FILE]           Keep a left rail beside a live tmux client
+  kovan desk [--groups FILE]           Read-only terminal with a persistent rail
+  kovan desk --interactive [--groups FILE]  Type on an unmanaged personal server
+  kovan -S PATH desk --groups FILE --monitor   Read-only worker visibility
   kovan machines FILE [--json]         Live inventory from explicitly configured hosts
-  kovan roster [--json]                Optional read-only mesh-list roster
+  kovan roster [--local] [--json]                Optional read-only mesh-list roster
   kovan desk --machines FILE [--mesh]  One rail across local and SSH machines
   kovan flow PROJECT status          Agent freshness, capacity and task progress
   kovan flow --help                  Dispatch, acknowledge, track, answer and review
@@ -47,7 +49,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan review [--staged|--pr N|--prs] Read local or GitHub changes
   kovan browse [URL]                   Optional Linux WebKit window
   kovan remote [--print] HOST [NAME]   Start or resume KOVAN over SSH
-  kovan inbox [--all] [--json]         Attention items and pending handoffs
+  kovan inbox [--all] [--stale] [--json]         Attention items and pending handoffs
   kovan wait %ID --until STATE[,STATE] [--timeout-ms N] [--json]
   kovan handoff %FROM %TO --note TEXT [--stage STAGE] [--json]
   kovan accept ID | cancel ID          Accept or cancel a pending handoff
@@ -60,6 +62,8 @@ Set pane options @kovan-agent and @kovan-name for wrappers and custom labels.";
 
 #[derive(Serialize)]
 struct Pane {
+    #[serde(flatten)]
+    activity: home::activity::Reading,
     id: String,
     name: String,
     window: String,
@@ -101,7 +105,8 @@ impl Mux {
             return Err(io::Error::other("missing KOVAN tmux core; run make core"));
         }
         let mut command = Command::new(crate::core_path());
-        command.args(&self.socket).args(args);
+        command.arg("-u").args(&self.socket).args(args);
+        let discover = args.starts_with(&["-N", "list-sessions"]);
         // A detached client with a named socket must not inherit another pane.
         if !self.socket.is_empty() {
             command.env_remove("TMUX").env_remove("TMUX_PANE");
@@ -109,8 +114,19 @@ impl Mux {
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(if discover {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .spawn()?;
+        let diagnostics = child.stderr.take().map(|pipe| {
+            thread::spawn(move || {
+                let mut data = String::new();
+                let _ = pipe.take(8192).read_to_string(&mut data);
+                data
+            })
+        });
         let mut pipe = child.stdout.take().unwrap();
         let reader = thread::spawn(move || {
             let mut bytes = Vec::new();
@@ -134,7 +150,20 @@ impl Mux {
         let data = reader
             .join()
             .map_err(|_| io::Error::other("output reader stopped"))??;
+        let message = diagnostics
+            .and_then(|reader| reader.join().ok())
+            .unwrap_or_default();
         if !status.success() {
+            if discover
+                && (message.starts_with("no server running on ")
+                    || (message.starts_with("error connecting to ")
+                        && message.trim_end().ends_with("(No such file or directory)")))
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotConnected,
+                    "no active server",
+                ));
+            }
             return Err(io::Error::other(format!(
                 "tmux {} failed; check session, target and socket",
                 args[0]
@@ -289,9 +318,11 @@ const PANE_FORMAT:&str = concat!(
     "#{s/[\x01-\x1f\x7f]/ /:window_name}\x1f#{s/[\x01-\x1f\x7f]/ /:pane_current_command}\x1f",
     "#{s/[\x01-\x1f\x7f]/ /:@kovan-report}\x1f#{?@kovan-ending,1,0}\x1f#{?@kovan-sample,1,0}\x1f",
     "#{s/[\x01-\x1f\x7f]/ /:@kovan-task}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-lane}\x1f",
-    "#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-name}\x1f#{s/[\x01-\x1f\x7f]/ /:pane_title}"
+    "#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-name}\x1f#{s/[\x01-\x1f\x7f]/ /:pane_title}\x1f#{s/[\x01-\x1f\x7f]/ /:session_name}\x1f#{s/[\x01-\x1f\x7f]/ /:socket_path}"
 );
 struct Entry<'a> {
+    session_name: &'a str,
+    socket_path: &'a str,
     session: &'a str,
     window: &'a str,
     id: &'a str,
@@ -316,7 +347,7 @@ fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
     let mut found = None;
     for line in raw.lines() {
         let fields: Vec<_> = line.split('\x1f').collect();
-        let &[session, window, id, pid, generation, active, current, dead, sidebar, mode, index, window_name, cmd, report, ending, sample, task, lane, agent, label, title] =
+        let &[session, window, id, pid, generation, active, current, dead, sidebar, mode, index, window_name, cmd, report, ending, sample, task, lane, agent, label, title, session_name, socket_path] =
             fields.as_slice()
         else {
             return Err(io::Error::other("invalid tmux inventory fields"));
@@ -340,6 +371,8 @@ fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
             continue;
         }
         entries.push(Entry {
+            session_name,
+            socket_path,
             session,
             window,
             id,
@@ -392,12 +425,19 @@ impl Mux {
         let raw = self.session_rows()?;
         let mut rows = Vec::new();
         let sampled_at = lifecycle::now();
+        let feed = home::activity::Feed::load();
         for entry in parse_inventory(&raw)? {
-            rows.push(self.classify_entry(&entry, sampled_at, Duration::from_secs(3)));
+            rows.push(self.classify_entry(&entry, sampled_at, Duration::from_secs(3), &feed));
         }
         Ok(rows)
     }
-    fn classify_entry(&self, entry: &Entry<'_>, sampled_at: u64, timeout: Duration) -> Pane {
+    fn classify_entry(
+        &self,
+        entry: &Entry<'_>,
+        sampled_at: u64,
+        timeout: Duration,
+        feed: &home::activity::Feed,
+    ) -> Pane {
         let event = lifecycle::fresh(entry.report, sampled_at);
         let agent = event
             .map(|(kind, _)| kind)
@@ -441,7 +481,16 @@ impl Mux {
         } else {
             ("unknown".into(), "unrecognized process".into())
         };
+        let activity = feed.reading(
+            entry.socket_path,
+            entry.session_name,
+            entry.window_name,
+            &state,
+            &detail,
+        );
+        let state = activity.effective().to_owned();
         Pane {
+            activity,
             id: entry.id.to_owned(),
             task: entry.task.to_owned(),
             lane: entry.lane.to_owned(),
@@ -696,6 +745,31 @@ impl Mux {
     }
 }
 
+fn validate_socket(raw: &str) -> io::Result<()> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let socket = std::path::Path::new(raw);
+    let uid = rustix::process::geteuid().as_raw();
+    if !socket.is_absolute() || raw.chars().any(char::is_control) {
+        return Err(io::Error::other("expected an absolute local socket path"));
+    }
+    let parent = std::fs::metadata(
+        socket
+            .parent()
+            .ok_or_else(|| io::Error::other("missing socket directory"))?,
+    )?;
+    if parent.uid() != uid || parent.mode() & 0o022 != 0 {
+        return Err(io::Error::other(
+            "use a socket in your own directory without group or other write access",
+        ));
+    }
+    match std::fs::symlink_metadata(socket) {
+        Ok(m) if m.file_type().is_socket() && m.uid() == uid => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        _ => Err(io::Error::other("expected a socket owned by this user")),
+    }
+}
+
 pub fn run() -> io::Result<()> {
     let mut args = env::args().skip(1).peekable();
     let mut mux = Mux {
@@ -710,6 +784,13 @@ pub fn run() -> io::Result<()> {
         );
     } else {
         mux.anchor = env::var("TMUX_PANE").ok().filter(|s| valid_id(s, '%'));
+    }
+    if let [flag, path] = mux.socket.as_slice() {
+        if flag == "-S" {
+            // A missing path may be the first start or an offline history lookup.
+            // Existing endpoints must already be local sockets owned by the caller.
+            validate_socket(path)?;
+        }
     }
     if args.peek().map(String::as_str) == Some("-t") {
         args.next();
@@ -777,8 +858,15 @@ pub fn run() -> io::Result<()> {
         | "machine-inventory" | "machine-receive" | "machine-join" | "internal-machines"), rest @ ..] => {
             machines::run(&mux, op, rest)?
         }
-        ["desk"] => home::desk::open(mux, None)?,
-        ["desk", "--groups", path] => home::desk::open(mux, Some(path))?,
+        ["desk"] => home::desk::open(mux, None, false)?,
+        ["desk", "--interactive"] => home::desk::open(mux, None, true)?,
+        ["desk", "--interactive", "--groups", path] => home::desk::open(mux, Some(path), true)?,
+        ["desk", "--groups", path, "--monitor"]
+            if mux.socket.first().is_some_and(|s| s == "-S") =>
+        {
+            home::desk::monitor(mux, path)?
+        }
+        ["desk", "--groups", path] => home::desk::open(mux, Some(path), false)?,
         ["internal-rail", source, file] => home::desk::rail(mux, source, file)?,
         ["home", "--groups", path] => home::grouped(mux, path, false)?,
         ["home", "--groups", path, "--json"] => home::grouped(mux, path, true)?,
@@ -786,6 +874,9 @@ pub fn run() -> io::Result<()> {
         ["start", "--detach"] => mux.start("main", true, false)?,
         ["start", "--detach", name] => mux.start(name, true, false)?,
         ["start", name] => mux.start(name, false, false)?,
+        ["demo", "--help" | "-h"] => {
+            println!("kovan demo [--detach]    Start three local examples")
+        }
         ["demo"] => mux.start("demo", false, true)?,
         ["demo", "--detach"] => mux.start("demo", true, true)?,
         ["sample", n] => mux.sample(n.parse().map_err(|_| io::Error::other("invalid sample"))?)?,
@@ -816,7 +907,15 @@ pub fn run() -> io::Result<()> {
         }
         ["next"] => mux.next()?,
         ["-h" | "--help" | "help"] => println!("{HELP}"),
-        ["--version" | "-V"] => println!("kovan {}", env!("CARGO_PKG_VERSION")),
+        ["--version" | "-V"] => {
+            let revision = option_env!("KOVAN_BUILD_REVISION")
+                .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+            println!(
+                "kovan {}{}",
+                env!("CARGO_PKG_VERSION"),
+                revision.map(|s| format!(" ({s})")).unwrap_or_default()
+            )
+        }
         ["classify", "--agent", agent] | ["classify", "--agent", agent, "--title", _] => {
             let mut screen = String::new();
             io::stdin().take(1_048_577).read_to_string(&mut screen)?;

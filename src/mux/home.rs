@@ -1,4 +1,5 @@
 //! Compact, read-only session picker. No implicit connection, command or pane creation.
+pub(super) mod activity;
 pub(super) mod desk;
 use super::{valid_id, Mux, Pane};
 use crate::zoom;
@@ -41,6 +42,7 @@ struct Space {
 type Snapshot = Vec<Space>;
 fn read(socket: &[String]) -> io::Result<Snapshot> {
     let mut found = Vec::new();
+    let mut failed = None;
     let sockets = if socket.is_empty() {
         vec![
             vec!["-L".into(), "default".into()],
@@ -62,8 +64,11 @@ fn read(socket: &[String]) -> io::Result<Snapshot> {
         ]);
         let sessions = match result {
             Ok(s) => s,
-            Err(e) if socket.is_empty() && e.kind() == io::ErrorKind::Other => continue,
-            Err(e) => return Err(e),
+            Err(e) if e.kind() == io::ErrorKind::NotConnected => continue,
+            Err(e) => {
+                failed = Some(e);
+                continue;
+            }
         };
         for line in sessions.lines() {
             let Some((sid, name)) = line.split_once(' ') else {
@@ -86,6 +91,11 @@ fn read(socket: &[String]) -> io::Result<Snapshot> {
                 unavailable: list.is_err(),
                 panes: list.unwrap_or_default(),
             });
+        }
+    }
+    if found.is_empty() {
+        if let Some(e) = failed {
+            return Err(e);
         }
     }
     Ok(found)
@@ -179,6 +189,7 @@ struct Home {
     help: bool,
     note: String,
     active_only: bool,
+    scan_failed: bool,
 }
 impl Home {
     fn filtered(&self) -> Vec<(usize, usize)> {
@@ -200,7 +211,8 @@ impl Home {
                         &p.name,
                         &p.window,
                         &p.task,
-                        &p.state,
+                        &p.id,
+                        badge(p).0,
                         p.agent.as_deref().unwrap_or(""),
                     ]
                     .iter()
@@ -260,7 +272,9 @@ impl Home {
     }
     fn draw(&mut self) -> io::Result<Vec<u8>> {
         let (w, h) = terminal::size()?;
-        let (w, h) = (w as usize, h as usize);
+        self.draw_size(w.into(), h.into())
+    }
+    fn draw_size(&mut self, w: usize, h: usize) -> io::Result<Vec<u8>> {
         let mut c = Canvas {
             bytes: Vec::new(),
             width: w,
@@ -439,9 +453,16 @@ impl Home {
                 }
             }
         } else if rows.is_empty() {
-            let hints = if self.data.is_empty() {
+            let hints = if self.scan_failed {
                 [
-                    "Your workspace is ready.",
+                    "Could not read sessions.",
+                    "Check the socket and tmux core.",
+                    "r   Retry",
+                    "q   Quit",
+                ]
+            } else if self.data.is_empty() {
+                [
+                    "No local sessions yet.",
                     "w   Open a shell",
                     "s   Connect to an SSH host",
                     "d   Try three offline examples",
@@ -468,7 +489,8 @@ impl Home {
             let wide = width >= 72;
             let off = if wide { 18 } else { 0 };
             let label = width - off - 26;
-            c.put((x + 2, 2), label, "PANE", DIM, NIGHT, false)?;
+            let heading = if wide { "PANE" } else { "WORKSPACE / PANE" };
+            c.put((x + 2, 2), label, heading, DIM, NIGHT, false)?;
             if wide {
                 c.put((x + 2 + label, 2), off, "WORKSPACE", DIM, NIGHT, false)?;
             }
@@ -482,16 +504,24 @@ impl Home {
                 let selected = j + self.offset == self.selected;
                 let bg = if selected { HOT } else { NIGHT };
                 c.put((x, y), 2, if selected { "▸" } else { " " }, HONEY, bg, true)?;
+                // Workspace numbers match the rail even when multiple sockets
+                // have the same session name, pane ID and window label.
+                let workspace = format!("{} {}", i + 1, s.name);
+                let name = if wide {
+                    format!("{} {}", p.id, pretty(p))
+                } else {
+                    format!("{} {} / {}", p.id, workspace, pretty(p))
+                };
                 c.put(
                     (x + 2, y),
                     label,
-                    &pretty(p),
+                    &name,
                     if selected { HONEY } else { TEXT },
                     bg,
                     selected,
                 )?;
                 if wide {
-                    c.put((x + 2 + label, y), off, &s.name, DIM, bg, false)?;
+                    c.put((x + 2 + label, y), off, &workspace, DIM, bg, false)?;
                 }
                 c.put(
                     (w - 24, y),
@@ -518,6 +548,8 @@ impl Home {
             )
         } else if !self.note.is_empty() {
             format!("  {}", self.note)
+        } else if rows.is_empty() {
+            "  r Refresh   ? Keys   q Quit".into()
         } else {
             "  Click / Enter to type    p Preview   / Find   n Needs you   q Quit".into()
         };
@@ -572,6 +604,7 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
         if let Ok(result) = rx.try_recv() {
             match result {
                 Ok(snapshot) => {
+                    home.scan_failed = false;
                     home.note = if snapshot.iter().any(|s| s.unavailable) {
                         "A workspace could not be read. r retries.".into()
                     } else {
@@ -579,9 +612,10 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
                     };
                     home.replace(snapshot);
                 }
-                Err(err) => {
+                Err(_) => {
+                    home.scan_failed = true;
                     home.replace(vec![]);
-                    home.note = err.to_string();
+                    home.note.clear();
                 }
             }
             dirty = true;
@@ -854,7 +888,7 @@ fn run(mux: Mux, groups: Groups, file: Option<&str>) -> io::Result<()> {
                 {
                     attach(&target, &sid, &id)
                 } else {
-                    desk::launch(&target, &sid, &id, file)
+                    desk::launch(&target, &sid, &id, file, false)
                 }
             }
         };
@@ -879,9 +913,16 @@ fn attach(target: &Mux, sid: &str, id: &str) -> io::Result<()> {
         ));
     }
     let dest = format!("{}:{}.{}", pane.session, pane.window, pane.id);
+    let socket = target.query(&["display-message", "-p", "-t", &dest, "#{socket_path}"])?;
+    let readonly = desk::managed(&socket);
     let result = Command::new(crate::core_path())
         .args(&target.socket)
-        .args(["attach-session", "-E", "-t", &dest])
+        .args([
+            "attach-session",
+            if readonly { "-Er" } else { "-E" },
+            "-t",
+            &dest,
+        ])
         .status()?;
     if result.success() {
         Ok(())
@@ -897,6 +938,7 @@ mod tests {
     use super::*;
     fn space(socket: &str, sid: &str, name: &str) -> Space {
         let pane = Pane {
+            activity: Default::default(),
             id: "%1".into(),
             window: "0 project".into(),
             name: "claude %1".into(),
@@ -945,6 +987,31 @@ mod tests {
     }
 
     #[test]
+    fn home_eighty_columns_distinguishes_identical_pane_labels() {
+        let mut view = Home::default();
+        view.replace(vec![
+            space("first", "$0", "client"),
+            space("second", "$0", "server"),
+        ]);
+        let screen = String::from_utf8(view.draw_size(80, 24).unwrap()).unwrap();
+        assert!(screen.contains("client / project"));
+        assert!(screen.contains("server / project"));
+        assert_eq!(screen.matches("%1").count(), 2);
+    }
+
+    #[test]
+    fn home_empty_state_does_not_invite_attachment() {
+        let mut view = Home::default();
+        let screen = String::from_utf8(view.draw_size(80, 24).unwrap()).unwrap();
+        assert!(screen.contains("Open a shell"));
+        assert!(!screen.contains("Click / Enter") && !screen.contains("workspace is ready"));
+        view.scan_failed = true;
+        let failure = String::from_utf8(view.draw_size(80, 24).unwrap()).unwrap();
+        assert!(failure.contains("Could not read sessions"));
+        assert!(!failure.contains("Open a shell") && !failure.contains("No local sessions"));
+    }
+
+    #[test]
     fn zoom_targets_fit_between_header_and_count() {
         for w in 40..=200 {
             let width = w - Home::rail(w);
@@ -970,6 +1037,10 @@ mod tests {
         data.panes[0].name = "bash %1".into();
         view.replace(vec![data]);
         assert_eq!(badge(view.current().unwrap().1).0, "shell");
+        view.query = "SHELL".into();
+        assert_eq!(view.filtered().len(), 1);
+        view.query = "%1".into();
+        assert_eq!(view.filtered().len(), 1);
         view.query = "review".into();
         assert_eq!(view.filtered().len(), 1);
         view.active_only = true;

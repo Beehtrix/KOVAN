@@ -41,19 +41,45 @@ fn output(command: &mut Command) -> String {
         .to_owned()
 }
 
+fn private_root(stamp: u128) -> PathBuf {
+    // Reserve the directory atomically. Parallel tests can have identical
+    // timestamps on systems where the clock ticks in microseconds.
+    let mut base = env::temp_dir();
+    if !base.is_absolute() || base.as_os_str().len() > 55 {
+        base = PathBuf::from("/tmp");
+    }
+    for suffix in 0..100 {
+        let path = base.join(format!("kg-{}-{stamp:x}-{suffix}", std::process::id()));
+        match fs::DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => return path,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("cannot create test root {path:?}: {e}"),
+        }
+    }
+    panic!("all temporary names in use")
+}
+
+#[test]
+fn identical_clock_ticks_get_distinct_roots() {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_micros();
+    let first = private_root(stamp);
+    let second = private_root(stamp);
+    assert_ne!(first, second);
+    for dir in [first, second] {
+        assert!(dir.join("sock").as_os_str().len() < 104);
+    }
+}
+
 impl Studio {
     fn start() -> Option<Self> {
-        // Leave headroom for the socket name on both Linux and macOS.
-        let mut base = env::temp_dir();
-        if !base.is_absolute() || base.as_os_str().len() > 55 {
-            base = PathBuf::from("/tmp");
-        }
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
-            .as_nanos();
-        let root = base.join(format!("kg-{}-{nonce:x}", std::process::id()));
-        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+            .as_micros();
+        let root = private_root(nonce);
         let socket = root.join("sock");
         let studio = Self { root, socket };
         let check = studio.command("tmux").arg("-V").output();

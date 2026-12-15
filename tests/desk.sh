@@ -22,7 +22,7 @@ tmux -S "$source_socket" new-window -d -t studio: -n third /bin/cat -u
 ids() { tmux -S "$source_socket" list-panes -a -F '#{pane_id} #{pane_pid}' | sort; }
 before=$(ids)
 tmux -S "$display" -f /dev/null new-session -d -s display -x 140 -y 32 \
-    /usr/bin/env -u TMUX -u TMUX_PANE "$bin" -S "$source_socket" -t studio desk
+    /usr/bin/env -u TMUX -u TMUX_PANE "$bin" -S "$source_socket" -t studio desk --interactive
 screen() { tmux -S "$display" capture-pane -p -t '=display:'; }
 wait_text() {
     for try in {1..120}; do

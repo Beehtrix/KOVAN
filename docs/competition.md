@@ -2,17 +2,19 @@
 
 # Desktop comparison · 15 December 2026
 
-**KOVAN 0.9, Orca and T3 Code each cover 19 of 19 desktop checks.** In the [two-computer trial](#two-computer-trial), the KOVAN operator reached the intended pane on all five attempts, including a return to a restored endpoint. The result establishes functional coverage. A speed or reliability lead would require [matched trials](#how-to-measure-a-lead).
+**KOVAN 0.9, Orca and T3 Code tie at 19/19 for documented desktop features.** Each score combines supported first-party clients and opt-in features. Availability depends on the host and setup. A separate [agent launch check](#can-i-start-an-agent-with-a-task) shows a first-run gap in KOVAN. No matched benchmark establishes a speed or reliability lead.
 
 The [14 December record](comparison.md#evidence-matrix) preserves the original 20 checks. The desktop view omits **Interfaces B** for all six tools. Every retained check has weight one. We also refreshed the evidence, so simply subtracting mobile from the older totals gives different results. The scores measure breadth. Two tools with the same score can provide very different experiences.
 
 ## Evidence matrix
 
+**Documented coverage across configurations.** An isolated macOS run of [the 0.9 candidate](https://github.com/umitkacar/KOVAN/tree/5cf7c125e002608619a4f145366d13fe70061804) reproduced 15 of the 19 KOVAN checks. The four remaining checks depend on the platform, a configured GitHub client or access to an SSH lab.
+
 **A** and **B** refer to the two [checks in each category](comparison.md#method). A dash means the selected sources did not establish the feature. The last row before the total has a single possible point.
 
 | Category | KOVAN 0.9 | tmux | Herdr | Orca | cmux | T3 Code |
 | --- | --- | --- | --- | --- | --- | --- |
-| Terminal | AB | A | AB | AB | AB | AB |
+| Terminal | AB | AB | AB | AB | AB | AB |
 | Activity | AB | — | AB | AB | AB | AB |
 | Attention | AB | AB | AB | AB | AB | AB |
 | Organization | AB | AB | AB | AB | AB | AB |
@@ -22,9 +24,28 @@ The [14 December record](comparison.md#evidence-matrix) preserves the original 2
 | Remote | AB | A | AB | AB | AB | AB |
 | Continuity | AB | A | AB | AB | AB | AB |
 | Interfaces | A | — | — | A | A | A |
-| **Desktop / 19** | **19** | **8** | **16** | **19** | **18** | **19** |
+| **Desktop / 19** | **19** | **9** | **16** | **19** | **18** | **19** |
 
-The same capabilities qualify across first-party clients, including disclosed opt-in features. A product can earn a point from a documented interface even when we have not exercised it. KOVAN's Remote B point also required a two-machine trial. We did not run head-to-head benchmarks.
+| Check | Conditions that affect the score |
+| --- | --- |
+| KOVAN · Interfaces A | Optional [browser](../src/extras.rs) on a Linux graphical desktop with Python 3, PyGObject, GTK 3 and WebKit2GTK 4.1. Unavailable on macOS. |
+| KOVAN · Review B | [Read-only PR inspection](../src/review.rs) requires configured GitHub CLI (`gh`) access to the repository. The clean macOS account lacked authentication. Local diffs worked. |
+| KOVAN · Remote A and B | The macOS check used local sockets. The [Linux trial](#two-computer-trial) used SSH between two computers and temporarily interrupted one application endpoint. |
+| KOVAN · Terminal B | The single-server desk opens read-only by default. On an unmanaged personal server, use `kovan desk --interactive` for typing alongside the rail. |
+| tmux · Terminal B | The [status bar lists windows](https://github.com/tmux/tmux/blob/037105eafd2b63b05a108277d377048188c710aa/tmux.1#L8385-L8410) while you type. Enable mouse mode to [select a window directly](https://github.com/tmux/tmux/blob/037105eafd2b63b05a108277d377048188c710aa/key-bindings.c#L533). This meets the persistent navigator check and corrects the desktop score from 8 to 9. |
+
+## Can I start an agent with a task?
+
+**Additional check outside the score.** From a chosen folder, can one action open a new Claude or Codex terminal pane with an initial task? A launch alone gives no evidence that work began or finished.
+
+| Product | Documented launch path | What the operator needs |
+| --- | --- | --- |
+| [KOVAN 0.9](https://github.com/umitkacar/KOVAN/blob/5cf7c125e002608619a4f145366d13fe70061804/src/mux.rs#L514) | Separate steps | `kovan start` opens a workspace. Choose a folder, then start the agent and supply the task yourself. |
+| [tmux](https://github.com/tmux/tmux/blob/037105eafd2b63b05a108277d377048188c710aa/tmux.1#L3770-L3780) | Generic process launch | `new-window -c` takes a working directory, executable and arguments. The installed agent CLI must accept an initial prompt. |
+| [Herdr](https://github.com/herdrdev/herdr/blob/fc0f99a5c54e40e60270c4f91c20ebaef03bb924/docs/next/website/src/content/docs/cli-reference.mdx#L350-L359) | Existing shell pane | Prepare a pane in the folder first. `agent start` launches the provider with its arguments there. |
+| [Orca](https://github.com/stablyai/orca/blob/65664f0d64343b62d5a10459852587c4e475f772/docs/site/content/docs/cli/orchestration.mdx#L45-L58) | Task-based worker launch | `worker-start` uses an existing task and a selected worktree. Depending on settings, the worker can open in chat or a terminal. |
+| [cmux](https://github.com/manaflow-ai/cmux/blob/23532758bf7777befe8d3127da5b254c80479b7f/cmux-tui/spec/cli.md#L599-L620) | Single command in the TUI | `agent start` accepts a split, working directory, agent launcher and [initial prompt arguments](https://github.com/manaflow-ai/cmux/blob/23532758bf7777befe8d3127da5b254c80479b7f/cmux-tui/spec/cli.md#L656-L661). |
+| [T3 Code](https://github.com/pingdotgg/t3code/blob/59557c97061664f82027bd8da72804a0af42aacd/apps/server/src/cli/thread.ts#L1039-L1077) | Single command into a thread | `thread start` accepts a project path, message and provider options. This establishes thread launch. A new terminal pane remains unconfirmed. |
 
 ## Two-computer trial
 
@@ -38,7 +59,7 @@ The [machine desk](machines.md) connected one local tmux server on a workstation
 | West unavailable | East, local | The desk reported West offline. East and local each accepted one more marker. |
 | West restored | West | The fifth marker appended to the original West pane. Server, session, window, pane and process identifiers matched. All clients detached on exit. |
 
-The [network test](../tests/network.py) ran with `--run --manual-outage`. The operator temporarily moved only the isolated West KOVAN executable after detaching its client, then restored it. SSH remained available. No duplicate session or stray input was observed. This exercises application endpoint loss and recovery. Failure of the physical link, a dropped active connection during typing, host restart, two independent remote computers and macOS remain separate test cases.
+In the [manual application outage procedure](network-test.md#manual-application-outage), the [network test](../tests/network.py) ran with `--run --manual-outage`. The operator temporarily moved only the isolated West KOVAN executable after detaching its client, then restored it. SSH remained available. No duplicate session or stray input was observed. This exercises application endpoint loss and recovery. Failure of the physical link, a dropped active connection during typing, host restart, two independent remote computers and macOS remain separate test cases.
 
 ## What changed in the evidence
 

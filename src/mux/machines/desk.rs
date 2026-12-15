@@ -146,6 +146,7 @@ impl Host {
                 ("No panes", "empty")
             };
             out.push(Item {
+                jobs: None,
                 group: machine.clone(),
                 label: label.into(),
                 state: state.into(),
@@ -163,6 +164,7 @@ impl Host {
         for row in rows {
             let key = format!("{machine}/{}", row.pin.encode());
             out.push(Item {
+                jobs: None,
                 group: format!("{machine} · {}", row.session),
                 label: row.name.clone(),
                 state: row.state.clone(),

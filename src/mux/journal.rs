@@ -175,7 +175,13 @@ fn scope(mux: &Mux) -> io::Result<Scope> {
     })
 }
 
-pub(super) fn pending(mux: &Mux, all: bool) -> io::Result<Vec<(String, Pending, String)>> {
+pub(super) struct OpenHandoff {
+    pub sid: String,
+    pub item: Pending,
+    pub stage: String,
+    pub created: u64,
+}
+pub(super) fn pending(mux: &Mux, all: bool) -> io::Result<Vec<OpenHandoff>> {
     let rows = read(&directory()?)?;
     if rows.is_empty() {
         return Ok(vec![]);
@@ -193,7 +199,12 @@ pub(super) fn pending(mux: &Mux, all: bool) -> io::Result<Vec<(String, Pending, 
                 r.item.from = format!("{}/{}", t.origin, r.item.from);
                 r.item.to = format!("{}/{}", t.destination, r.item.to);
             }
-            (r.target.session_id, r.item, r.stage)
+            OpenHandoff {
+                sid: r.target.session_id,
+                item: r.item,
+                stage: r.stage,
+                created: r.created,
+            }
         })
         .collect())
 }
