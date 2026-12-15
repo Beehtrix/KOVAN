@@ -1,57 +1,223 @@
 [KOVAN](../README.md) / [Documentation](../README.md#documentation)
 
-# Architecture and data handling
+# Architecture
 
-KOVAN builds a Rust client and a tmux C executable. The client resolves the core relative to its own executable. A system tmux server can own existing sessions when its protocol is compatible. KOVAN-managed sessions use a separate named socket by default.
+KOVAN is one Rust executable plus a bundled tmux build (the *core*). tmux owns every PTY, process, session and client. KOVAN reads tmux state, classifies what it sees, keeps a small amount of metadata, and changes only focus, layout and its own `@kovan-*` pane options. It never sends keystrokes to a pane. The module header says it directly: "Keep tmux in charge of sessions and panes. Never send input to a target." <!-- src/mux.rs:1 -->
 
-```text
-Terminal keyboard and mouse
-  ├─ Home → preview or desk → attached tmux client → source pane
-  └─ Sidebar → select a pane in the source session
+There is no daemon. Every KOVAN process belongs to a visible pane or a foreground command and ends with it.
 
-tmux inventory → pane reports and screen classification → list / sidebar / board
-                                                          └─ inbox → fleet
-Operator proposal → local journal → explicit acceptance → pane task title
+## Processes
+
+KOVAN always runs the core next to its own executable and never a `tmux` found on `PATH`. A distribution tmux may speak a different protocol. <!-- src/main.rs:19-38 --> Every query is a short-lived core client started with an argument vector and `-u` (UTF-8 output whatever the locale), with stdin closed and a 3-second deadline. stderr is discarded, except for the session discovery query, which reads it to tell "no server running" apart from a real failure. A client that overruns is killed and reaped. <!-- src/mux.rs:95-175 -->
+
+| Process | Started by | Lives in | Role |
+| --- | --- | --- | --- |
+| Sidebar `kovan sidebar $S:@W` | `kovan` / `open` / `start` | A pane split on the left of your window (`split-window -bfhd`), marked `@kovan-sidebar=1`, `remain-on-exit off` | Lists the session's panes, focuses on Enter. Refuses to run unless its PID is the pane's PID. <!-- src/mux.rs:269-310, 931-983 --> |
+| Title watcher thread | Sidebar | Inside the sidebar process | Runs `tmux wait-for -E -F FILTER pane-title-changed` on the current server and wakes the sidebar on a title change in the session's windows. <!-- src/watch.rs:124-173 --> |
+| Desk (outer server) | `kovan desk` | A private tmux server `-L kovan-desk-PID-NANOS`, started with `-f /dev/null`, `exit-unattached on`, `status off`, no prefix key | Holds two panes. The source server receives no options. <!-- src/mux/home/desk.rs:87-242 --> |
+| Desk terminal (inner client) | Desk | Right pane of the desk | `env -u TMUX -u TMUX_PANE CORE -N -S SOURCE attach-session -Er -f ignore-size -t $S:@W.%P`, a read-only client of your source server with its own PTY. `desk --interactive` drops `-r`. `ignore-size` keeps your window sizes. If the source server has no ordinary attached client, the default desk starts no outer server and no inner client and runs the rail alone. <!-- src/mux/home/desk.rs:107-198 --> |
+| `kovan internal-rail SOURCE FILE` | Desk | Left pane of the desk | Lists panes of the source server and moves the inner client with `switch-client -c TTY`. It first checks that the right pane, its TTY and PID, and exactly one matching source client are unchanged. <!-- src/mux/home/desk.rs:244-444 --> |
+| Desk lock | `kovan desk` | `$XDG_RUNTIME_DIR/kovan/desk-PID` (else `$HOME/.cache/kovan/desk-PID`), PID = source server | A directory locked with `flock` while the desk runs, so one desk per user and server. <!-- src/mux/home/desk.rs:41-61 --> |
+| Machine desk | `kovan desk --machines FILE` | A private server `-L kovan-machines-PID-MS` | Left: `kovan internal-machines FILE local\|mesh`. Right: `kovan machine-welcome`, replaced on each selection by `respawn-pane -k` with a `machine-join` command. <!-- src/mux/machines/desk.rs:14-113, 183-309 --> |
+| `kovan machine-join PIN` | Machine desk (locally or over `ssh -tt`) | Right pane of the machine desk | Rechecks the pin, then `exec`s a core client `attach-session -E -t $S:@W.%P`, with `-Er` (read-only) when an activity feed manages that socket. <!-- src/mux/machines.rs:414-432 --> |
+| Endpoint helpers `machine-inventory`, `machine-receive`, `machine-flow` | `machines`, `transfer`, `flow --via`, machine desk | Local child or `ssh -T` | Exchange bounded JSON: at most 4 MiB back, a 7-second deadline, the request on stdin. <!-- src/mux/machines.rs:585-630 --> |
+| Demo examples `kovan sample N` | `demo` | Panes of the `kovan-demo` server | Offline examples that publish pane reports. |
+| `flow watch` / `flow serve` | You | Foreground terminal | One-per-second scheduling loop, for 1–3600 s. <!-- src/mux/machines/flow.rs:696-728 --> |
+
+Servers: `start` uses `-L kovan` and `demo` uses `-L kovan-demo`, both started with an empty configuration. `home` scans `-L default` and `-L kovan`. `desk` without `-L`/`-S` uses `-L default`. <!-- src/mux.rs:552-570, src/mux/home.rs:43-52, src/mux/home/desk.rs:69-76 -->
+
+```mermaid
+flowchart LR
+  subgraph T["Your terminal (outside tmux)"]
+    K["kovan desk"]
+  end
+  subgraph O["Private desk server: -L kovan-desk-PID-NANOS"]
+    RAIL["left pane<br/>kovan internal-rail SOURCE FILE"]
+    INNER["right pane<br/>core client: attach-session -Er -f ignore-size<br/>(-E with --interactive)"]
+  end
+  subgraph S["Source tmux server (default, kovan or -L / -S)"]
+    AG["agent and shell panes"]
+    SB["sidebar pane<br/>kovan sidebar $S:@W"]
+  end
+  subgraph M["Private machine desk: -L kovan-machines-PID-MS"]
+    MR["left pane<br/>kovan internal-machines FILE local|mesh"]
+    MJ["right pane<br/>machine-join PIN (local or ssh -tt)"]
+  end
+  E["configured endpoints<br/>kovan -L SERVER machine-inventory"]
+
+  K -->|"new-session, argv only"| O
+  INNER ==>|"attached client, own PTY"| S
+  RAIL -->|"list-panes / capture-pane, 3 s deadline"| S
+  RAIL -->|"switch-client -c TTY"| INNER
+  SB -->|"list-panes / capture-pane"| AG
+  SB -.->|"wait-for pane-title-changed"| S
+  MR -->|"every 2 s, 7 s deadline"| E
+  MR -->|"respawn-pane -k"| MJ
+  MJ ==>|"attach-session -E"| AG
 ```
 
-## Who owns what
+## How a state is detected
 
-| Component | Responsibility |
+Each scan runs one `list-panes -s` with a fixed format. Every free-text field (window name, command, title, labels, task, report) passes through tmux's `s/[\x01-\x1f\x7f]/ /` substitution, and fields are separated by `\x1f`. Session, window and pane IDs must be strictly numeric (`$N`, `@N`, `%N`) or the whole scan is rejected. <!-- src/mux.rs:84-86, 313-396 -->
+
+The agent of a pane is taken from, in order:
+
+1. a fresh pane report (`kovan report`),
+2. the `@kovan-agent` pane option, otherwise the pane's current command, normalized to a canonical agent name (22 agents, with aliases such as `claude-code` or `codex-x86_64-unknown-linux-gnu`), <!-- src/detect/mod.rs:9-45 -->
+3. on Linux, when the foreground command is `node`, `nodejs` or `bash`, a bounded walk of `/proc/PID/stat` and `/proc/PID/task/*/children` that recognizes a single `codex` or `claude` child in the same foreground process group. A foreground `bash` wrapper may hold the agent directly or one Node launcher, and up to three nested `bash` shells on the same terminal may sit between the pane and that foreground job. It reads no argv, environment, file descriptors or terminal. <!-- src/detect/launcher.rs:1-15, 17-140 -->
+
+The state then follows the first rule that applies: <!-- src/mux.rs:434-504 -->
+
+| Condition | `state` | `detail` |
+| --- | --- | --- |
+| Pane process exited (retained dead pane) | `down` | `pane process exited` |
+| A pane report younger than 30 s | the reported state | `pane_report` (`local_demo` in the demo) |
+| Pane in copy mode or another mode | `unknown` | `pane in mode` |
+| Recognized agent | from the screen rules | a rule ID, `snapshot unavailable` if the capture failed |
+| Anything else | `unknown` | `unrecognized process` |
+
+That result is the pane reading (`pane_state`). An optional activity feed is then applied on top of it, and can only veto idleness or add activity, never establish readiness: background jobs above 0 make any state except `blocked` and `down` `working`, and with the feed on, an `idle` pane without a fresh count reads `unknown`. Every reader (list, sidebar, board, Home, desk rail, inbox, wait, machines, Flow) uses this combined state. The feed format is in [cli.md](cli.md#activity-and-the-read-only-desk). <!-- src/mux.rs:434-504, src/mux/home/activity.rs:86-156 -->
+
+Screen rules come from 22 TOML manifests compiled into the binary (`src/detect/manifests/`), adapted from Herdr v0.9.5. Each manifest has prioritized rules with `contains`, `regex` and `line_regex` matchers, `all`/`any`/`not` gates, and a screen region (whole screen, OSC title, bottom or top N lines, around the prompt marker, inside or above the prompt box). Rules are sorted by priority and the first match wins. Manifests load lazily, with limits on rules (128), gate depth (8), gates (512) and matchers (1024 total, 512 characters each). <!-- src/detect/manifest.rs:1-4, 112-232 -->
+
+KOVAN's changes to the Herdr engine:
+
+- Only bundled manifests are read. Nothing is loaded from disk or the network, and results contain a rule ID, never screen text. <!-- src/detect/manifest.rs:1-4, src/detect/mod.rs:110-111 -->
+- No implicit idle: Codex's catch-all title rule and Cline's default working rule return `unknown`. Rules marked `skip_state_update` (transcript viewers) return `unknown`. <!-- src/detect/manifest.rs:214-225 -->
+- A busy title does not hide a dialog: for Claude, Codex, Qwen, Hermes and Amp, a screen showing a blocking dialog or transcript viewer overrides a "working" title. <!-- src/detect/mod.rs:150-213 -->
+- Codex is `idle` only for an untouched composer with a recognized footer, and `done` only for its "Goal achieved" footer. A scroll marker (`↓ Back to bottom`, `Earlier messages available`) in the last 12 lines makes it `blocked` (`codex_scrolled`), because the visible composer may be old. An `esc to interrupt` hint or a `• Working (…)` timer next to the prompt, or `Pursuing goal (…)` in the live footer, makes it `working` (`codex_active_footer`, `codex_pursuing_goal`). <!-- src/detect/mod.rs:126-201 --> <!-- src/detect/mod.rs:214-305 -->
+- One Gemini selector is tightened so ordinary words in a draft cannot read as an approval prompt. <!-- src/detect/manifest.rs:155-168 -->
+
+Apart from Codex's "Goal achieved", `done` only comes from a pane report.
+
+A per-process cache keeps the classification, never the screen, keyed by server, session, window, pane, pane PID and agent. An entry is reused for up to 800 ms while tmux's pane output generation and the pane title are unchanged. The cache holds at most 512 entries and is cleared when full. <!-- src/mux/cache.rs:1-243 -->
+
+## Data and journals
+
+Two locations hold files. Nothing else is written outside tmux.
+
+| Path | Contents |
 | --- | --- |
-| [Core](../vendor/tmux) | PTYs, processes, sessions, windows and attached clients |
-| [Transport](../src/mux.rs) | Inventory, exact targets, bounded client queries and command dispatch |
-| [Desk](../src/mux/home/desk.rs) and [rail](../src/rail.rs) | A separate display keeps navigation visible while switching the attached client |
-| [Event watcher](../src/watch.rs) and [cache](../src/mux/cache.rs) | Refresh on title changes and reuse recent classifications when identity and screen generation still match |
-| [Detector](../src/detect) | Agent recognition and status rules adapted from Herdr |
-| [Journal](../src/mux/journal.rs) | Local metadata and acknowledgement of explicit handoffs |
-| [Flow](flow.md) | One per-user coordinator, read-only interactive desk and a bounded inventory worker |
-| [Wait](../src/mux/wait.rs) | Observe one pane until a named state matches or the time budget ends |
-| [Inbox](../src/mux/inbox.rs) and [fleet](../src/mux/fleet.rs) | Read attention, then combine snapshots from files |
+| `$XDG_STATE_HOME/kovan/` if that variable is an absolute path, else `$HOME/.local/state/kovan/` | `handoffs.json` (handoff journal) and `flow-v1.json` (Flow ledger) <!-- src/mux/journal.rs:65-77, src/mux/machines/flow.rs:276-311 --> |
+| `$XDG_RUNTIME_DIR/kovan/` if absolute, else `$HOME/.cache/kovan/` | An empty directory used as a launch lock for sidebars and sessions (4-second wait), and one `desk-PID` lock directory per tmux server with an open desk <!-- src/mux.rs:208-232 --> |
 
-## Reading a status
+KOVAN only reads the optional activity feed (`KOVAN_ACTIVITY_FILE`, or `lib/kovan/activity.toml` under the installation prefix and the JSON file it names). It never writes either.
 
-A retained dead pane reports down. Otherwise a valid pane report takes precedence for 30 seconds. Without a fresh report, copy mode suppresses screen classification. For recognized agents KOVAN reads visible pane output and applies the [local manifests](../src/detect/manifests). Unrecognized or unreadable input can result in unknown. A quiet shell is not proof of completion.
+The state directory is created with mode 0700. Both files are rewritten whole: serialized into a new `0600` file opened with create-exclusive (`.handoffs-PID-MS` or `.flow-PID-MS`), synced, renamed over the target, then the directory is synced. Writers hold an exclusive `flock` on the directory, which survives the rename. Handoff and Flow share that lock, and it is waited for without a timeout. A reader refuses the directory or a file that is not a real directory or regular file (a symbolic link counts as neither) or that has group or other permission bits (`handoff storage must be private and link-free`, `expected private ledger`). <!-- src/mux/journal.rs:79-131, 284-293 -->
 
-The classification cache stores the result and lookup metadata rather than screen text. The sidebar tracks unread transitions within that view. A new inbox command observes the current state and open requests. Its results can differ from a sidebar's unread list. A board lane is independent of both.
+Records are never deleted. `history` shows every record, including after the tmux server has exited.
 
-## What persists
+### Handoff journal format
 
-| Data | Location and lifetime |
+`handoffs.json` is one JSON array of records plus a trailing newline. Fields are listed in [json-api.md](json-api.md#handoff-record). Every record is validated on read: pane IDs numeric, ID `h` followed by digits, task ≤ 120 and note ≤ 1000 printable characters, session ≤ 256, stage from the four known values, and any `transfer` part re-validated. One invalid record makes the whole journal unreadable instead of silently skipping it. <!-- src/mux/journal.rs:95-111 -->
+
+A record binds its destination to `target`: the server's `PID:START_TIME`, the session ID, the window ID and the pane's process ID. A record ID is `h` + Unix milliseconds + a 6-digit sequence number.
+
+### Handoff states
+
+<!-- src/mux/journal.rs:30-50, 366-532 -->
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending: handoff, or machine-receive (transfer)
+  pending --> assigning: accept (intent saved first)
+  assigning --> accepted: title written and read back
+  assigning --> assigning: write failed or interrupted, run accept again
+  pending --> cancelled: cancel
+  assigning --> cancelled: cancel
+  accepted --> [*]
+  cancelled --> [*]
+
+  state "restore ID %TO" as R
+  [*] --> R: copy of any record, parent = ID
+  R --> restored: pending, assigning, then title written in the same command
+  restored --> [*]
+```
+
+- **pending**: stored. The destination pane must stay the same server, session, window and process, and stay without a task.
+- **assigning**: the intent was saved before tmux was touched. tmux and a file cannot share a transaction, so a crash at this point is repaired by running `accept` again. If the pane already shows exactly the recorded title, the record is closed without a second write. <!-- src/mux/journal.rs:495-525 -->
+- **accepted** / **restored**: the title was written with `set-option -po` (tmux's no-overwrite flag, which also guards concurrent accepts) and read back. A restored record has a `parent`.
+- **cancelled**: closed without touching a pane. Allowed from `pending` and `assigning`.
+
+`inbox` shows `pending` and `assigning` records as `pending` items.
+
+### Flow ledger
+
+`flow-v1.json` holds `{workers, jobs, quiet}` for all projects of the user. A job's `events` array is its thread. `read` keeps a per-recipient cursor, and `mail` returns events addressed to a name above its cursor. <!-- src/mux/machines/flow.rs:49-108, 377-392 -->
+
+Job states and who may move them (`origin` = submitter, `worker` = assigned worker, `reviewer` = anyone else except `system`): <!-- src/mux/machines/flow.rs:142-273 -->
+
+| From | Action (actor) | To | Event kind |
+| --- | --- | --- | --- |
+| — | `submit` (origin) | `waiting` | `submitted` |
+| `waiting` | dispatch during `submit`, `retry`, `tick` (system) | `recorded` | `recorded` |
+| `recorded` | `seen` (worker) | `seen` | `seen` |
+| `seen` | `accept` (worker) | `accepted` | `accepted` |
+| `recorded`, `seen` | `decline` (worker) | `declined` | `decline` |
+| `accepted` | `started` (worker) | `running` | `started` |
+| `running` | `heartbeat` (worker) | `running` | none (lease renewed) |
+| `running` | `ask` (worker) | `needs_input` | `question` |
+| `needs_input` | `answer` (origin) | `running` | `answer` |
+| `accepted`, `running` | 300 s without heartbeat, at the next action or `tick` | `uncertain` | `stalled` |
+| `waiting`, `recorded`, `seen`, `accepted`, or `uncertain` never started | `cancel` (origin) | `cancelled` | `cancel` |
+| `running`, `needs_input`, `uncertain` | `cancel` (origin) | `cancelling` | `cancel` |
+| `cancelling` | `stopped` (worker) | `cancelled` | `stopped` |
+| `running`, `needs_input`, `uncertain` | `result` (worker) | `result` | `result` |
+| `cancelling`, `cancelled` | `result` (worker) | `cancelled` | `late_result` |
+| `result` | `verify` (reviewer) | `verified` | `verified` |
+
+A worker slot is held in `recorded`, `seen`, `accepted`, `running`, `needs_input`, `uncertain` and `cancelling`. Dispatch picks, in submission order, an enabled worker of the same project and skill that is not the origin and holds no slot. Its pane must have been observed within the last 5 seconds, be idle, have no task title, and show a recognized empty Codex or Claude composer. The pane is checked a second time right before assignment. <!-- src/mux/machines/flow.rs:321-375, 430-465 -->
+
+## Refresh model and latency
+
+Snapshots are the source of truth. Wake-ups only shorten the wait for the next snapshot.
+
+| Surface | Refresh | Worst-case delay of a change |
+| --- | --- | --- |
+| Sidebar | A scan every 300 ms when quiet. A title change wakes a scan right away (bursts coalesced over 18 ms). At most 20 scans per second (50 ms floor). The watcher refreshes its window filter every 3 s. <!-- src/sidebar.rs:697-719, src/watch.rs:13-14, 124-159 --> | about 300 ms plus scan time for output-only changes, under 100 ms for title changes |
+| Desk rail | Every 2 s, plus right after a selection. <!-- src/rail.rs:580-598 --> | 2 s |
+| Machine desk | One thread per endpoint, every 2 s after the previous reply. The roster every 5 s. <!-- src/mux/machines/desk.rs:121-136, src/mux/machines/roster.rs:122-137 --> | 2 s plus the round trip, up to 7 s |
+| Board | 1 s after the previous scan finished. <!-- src/board.rs:423-457 --> | 1 s plus scan time |
+| Home | Every 3 s. <!-- src/mux/home.rs:587-598 --> | 3 s |
+| Flow desk | Every 2 s, or **r**. | 2 s |
+| `flow watch` / `serve` | Once per second. | 1 s |
+| `wait` | Every 100 ms. | 100 ms. Shorter states can be missed |
+
+Fixed time limits: tmux query 3 s; endpoint exchange 7 s (SSH `ConnectTimeout=4`, `ServerAliveInterval=5`, `ServerAliveCountMax=2`); pane report validity 30 s; activity observation age 30 s; classification cache 800 ms; Flow observation age 5 s; Flow lease 300 s; launch lock 4 s.
+
+## Security model
+
+KOVAN treats window names, pane titles, commands, labels, task titles, notes, screen text and remote replies as hostile input.
+
+- **No shell.** Every external program (core, `ssh`, `gh`, `git`, `python3`, `mesh-list`) is started with `std::process::Command` and an argument vector. Commands that tmux starts in a pane are passed as several argv elements, which tmux runs directly without a shell. <!-- src/mux.rs:107-109, 283-301 -->
+- **Option values cannot become flags.** User text goes to tmux after `--` (`set-option -p -t TARGET -- KEY VALUE`). <!-- src/mux/tasks.rs:251-253, src/mux/journal.rs:239-240 -->
+- **Targets are numeric.** Every pane, window and session target KOVAN builds comes from IDs checked with `valid_id` (`%`, `@`, `$` followed by digits only). A machine pin must re-encode to exactly the input. Names are never used as targets, except `=NAME:` after the name passed the session-name rule. <!-- src/mux.rs:84-86, src/mux/machines.rs:110-128 -->
+- **Text is cleaned for the terminal.** tmux replaces C0 controls in every free-text field before it reaches KOVAN. Every terminal renderer drops control characters and bidirectional overrides and isolates. Inbox, fleet, machines and flow output replace control, line separator and bidirectional characters with U+FFFD. <!-- src/mux.rs:315-322, src/sidebar.rs:88-110, src/rail.rs:47-70, src/mux/inbox.rs:12-24 -->
+- **Stored text is validated.** Handoff notes, task titles, Flow text and stages must be printable, within length limits, and free of control and bidirectional-override characters. A handoff title may not end in `;` (tmux's command separator). <!-- src/mux/journal.rs:133-142, 413, src/mux/machines.rs:528-546, src/mux/machines/flow.rs:43-48 -->
+- **HTML is escaped.** `fleet --html` escapes `&`, `<`, `>`, uses only validated host labels and fixed state names as markup, and declares `Content-Security-Policy: default-src 'none'` (inline styles only) in a meta tag. <!-- src/mux/fleet.rs:54-70, 111-131 -->
+- **SSH carries no operator text on its command line.** Only fixed verbs, validated server names and numeric pins appear after `--` and the host. Notes, titles and Flow arguments travel as JSON on stdin. Host and `program` values are restricted to safe characters, and SSH runs in batch mode. <!-- src/mux/machines.rs:253-295, src/extras.rs:4-17 -->
+- **Bounded input.** stdin screens ≤ 1 MiB, proposals ≤ 32 KiB, Flow requests < 16 KiB, endpoint replies and snapshots ≤ 4 MiB, machines file < 64 KiB, groups file ≤ 256 KiB. The machines file, transfer proposals, receipts and pane pins reject unknown fields.
+- **Identity before action.** `wait`, `accept`, `transfer`, `machine-join` and Flow assignments recheck server PID and start time, session, window, pane and pane PID right before acting, and stop on any difference. <!-- src/mux/wait.rs:79-216, src/mux/machines.rs:235-247 -->
+- **Private, link-free storage.** See [Data and journals](#data-and-journals).
+- **Own sockets only.** `-S` takes an absolute path whose directory belongs to the caller with no group or other write access. An existing path must be a socket owned by the caller. <!-- src/mux.rs:748-771 -->
+- **Activity can only veto.** The feed can mark a pane busy or undecided, never ready. It must match the exact socket, be at most 30 seconds old and list each session and window once. A managed socket is opened read-only by the desk, Home and the machine desk. <!-- src/mux/home/activity.rs:1, 196-208 -->
+- **No authentication between labels.** Worker, origin, reviewer and machine names are routing labels inside one OS account. They do not prove separate identities. <!-- src/mux/machines/flow.rs:1-2 -->
+
+## Failure and recovery
+
+| Failure | Behaviour |
 | --- | --- |
-| Pane labels, manual lane and task title | tmux options on the source pane |
-| Report | Pane option with a 30-second validity window |
-| Unread indicator | Memory of one sidebar instance |
-| Handoffs | User state directory, independent of tmux server lifetime |
-| Project tasks, evidence references, messages, cursors, workers and quiet hours | Private user state directory, `flow-v1.json` |
-| Grouping | The TOML file supplied to Home or desk |
-| Snapshot and HTML | Files created by the operator through shell redirection |
-
-The journal lives at `$XDG_STATE_HOME/kovan/handoffs.json` when XDG_STATE_HOME is absolute, otherwise under `$HOME/.local/state/kovan`. The directory is private (0700) and the journal is plain text (0600). KOVAN serializes changes on a directory lock and replaces the journal through a temporary file. The file and tmux are separate systems. A durable assigning phase allows a retry when assignment was interrupted.
-
-A pending record binds the server PID and start time, session, window, destination pane and process ID. The client rechecks membership and uses a no-overwrite option before recording success. A restored title gets a new record with a parent ID. A restored pane never inherits another agent's conversation.
-
-## Sharing and connectivity
-
-An interactive terminal accepts the operator's typing. Preview, wait and inbox do not submit prompts. Handoff writes task metadata after approval. The demo uses offline examples. Optional GitHub review, SSH and opening websites can make network requests. KOVAN does not require API keys for its core.
-
-Screen text may be visible in previews. Journal notes and task titles can also appear in shell history. Fleet excludes notes and pane transcripts, but host labels, task titles and session names may be sensitive. Inspect any file before sharing it. For private reporting follow [SECURITY.md](../SECURITY.md). For upstream origins see [THIRD_PARTY.md](../THIRD_PARTY.md).
+| tmux server slow or gone | The query fails after 3 s. The sidebar shows the error and keeps polling. `inbox` reports `complete: false` and exits 1. `home` skips servers that are not running, and shows *Could not read sessions.* only when no session was found and another server failed. |
+| Activity feed missing, stale or for another socket | Idle panes read `unknown` (`activity_unavailable`). Flow assigns nothing to them. Panes in other states keep their reading. |
+| Nobody attached to the source server | `kovan desk` shows the rail only and attaches nothing, so detached windows keep their size. |
+| Pane screen cannot be captured | `unknown` with `snapshot unavailable`. `inbox` counts it as an error, so the result is never reported as complete. |
+| Title watcher fails or the server lacks the feature | The watcher stops. The 300 ms polling continues. |
+| Crash during `accept` | The record stays `assigning`. Run `accept` again: it writes the title, or closes the record if the title is already there. |
+| Journal save fails after the pane changed | Error `history save failed (...); inspect task before retrying`. Inspect the pane and `history` first. |
+| Destination changed, pane closed or task present | `accept`, `restore` and `transfer` are refused. The record is unchanged. |
+| Lost transfer receipt | Repeat with the same `--id`. Identical content returns the stored receipt. |
+| Lost `flow --via` reply | `delivery unconfirmed`. `show ID` on the same coordinator, then replay the identical command. Submissions and results are idempotent. |
+| Worker goes silent | After 300 s without a heartbeat, the next `tick` (or action) moves the job to `uncertain`, posts one `stalled` event to the origin and keeps the slot. There is no automatic retry. |
+| Endpoint unavailable | `machines` prints `online: false`, exits 1. The machine desk shows "No connection" and keeps polling. It never routes a selection to another host. |
+| Desk layout altered | The rail stops with `Unexpected desk layout` or `view changed` instead of switching the wrong client. |
+| `start` on a name taken by a foreign session | Refused. A managed session whose panes all exited gets a new shell. A demo is repaired. |

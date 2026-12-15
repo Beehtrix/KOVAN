@@ -31,6 +31,8 @@ You have three agents in different windows. One needs approval, one is running t
 
 *Home works with ordinary shells. This capture uses two isolated test sessions and sample agent states.*
 
+![KOVAN at a glance: every pane gets a state (working, idle, done, blocked, unknown), the agent CLIs recognized out of the box, and the command groups to see, coordinate, review, remember and reach work.](docs/img/kovan-at-a-glance.png)
+
 ## Quick start
 
 **0.9 desktop candidate** · [Task coordination](docs/flow.md) · [Machine desk and setup](docs/machines.md) · [Coordination backlog](docs/BACKLOG.md)
@@ -89,6 +91,10 @@ The browser requires Linux and WebKitGTK. Pull request inspection requires an au
 
 ![Desktop comparison showing the six first-party workspaces and interactive check filters](docs/desktop-comparison.png)
 
+On the 20-check scale, which adds a mobile client, the same evidence gives KOVAN 19, tmux 9, Herdr 17, Orca 20, cmux 19 and T3 Code 20 ([20-check comparison](docs/comparison.md)).
+
+![Scorecard of the ten categories for KOVAN 0.9, tmux, Herdr, Orca, cmux and T3 Code, with totals of 20 and desktop totals of 19: KOVAN 19 and 19, tmux 9 and 9, Herdr 17 and 16, Orca 20 and 19, cmux 19 and 18, T3 Code 20 and 19.](docs/img/comparison-scorecard.png)
+
 <details>
 <summary>Historical 20-check comparison · 14 December 2026</summary>
 
@@ -116,15 +122,18 @@ The browser requires Linux and WebKitGTK. Pull request inspection requires an au
 
 | I want to… | Start here |
 | --- | --- |
-| Understand product decisions | [Master guide](docs/MASTER-GUIDE.md) · [Roadmap](docs/ROADMAP.md) · [Backlog](docs/BACKLOG.md) |
+| Build KOVAN and run a first session | [Getting started](docs/getting-started.md) |
+| Use the rail, the read-only desk and groups | [The desk](docs/desk.md) |
+| Look up a key on any screen | [Keyboard reference](docs/keyboard.md) |
+| Coordinate different agents and review a handoff | [Workflows](docs/workflows.md) |
 | Route work to eligible panes and follow results | [Flow](docs/flow.md) |
 | Connect multiple servers and propose work across them | [Machine desk](docs/machines.md) |
-| Set up a terminal, navigate or recover focus | [First session](docs/getting-started.md) |
-| Coordinate different agents and review a handoff | [Operator guide](docs/workflows.md) |
-| Script a status check or export reports | [CLI and JSON reference](docs/cli.md) |
+| Script a status check or export reports | [CLI reference](docs/cli.md) · [JSON interfaces](docs/json-api.md) |
 | Understand detection, storage and trust boundaries | [Architecture and data](docs/architecture.md) |
 | Diagnose a missing pane or a failed connection | [Troubleshooting](docs/troubleshooting.md) |
-| Reproduce the checks and give usability feedback | [Validation guide](docs/testing.md) |
+| Compare KOVAN with other workspaces | [20-check comparison](docs/comparison.md) · [Desktop view and measurements](docs/competition.md) |
+| Reproduce the checks and give usability feedback | [Validation guide](docs/testing.md) · [Two-computer network test](docs/network-test.md) |
+| Understand product decisions | [Master guide](docs/MASTER-GUIDE.md) · [Roadmap](docs/ROADMAP.md) · [Backlog](docs/BACKLOG.md) |
 | Develop a change or report a concern | [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) |
 
 ## Take a tour
@@ -238,6 +247,8 @@ Automatic placement sends working panes to **Doing**, blocked or down panes to *
 
 ### Hand work to another pane
 
+![Handoff lifecycle: kovan handoff creates a pending record, kovan accept saves the intent as assigning and then accepted once tmux applies the title, kovan cancel withdraws it, and kovan restore copies a recorded task into an empty pane as a new restored record.](docs/img/handoff-lifecycle.png)
+
 See who needs input, wait for one pane or leave an explicit review request. All commands work without a model API. Use two live pane IDs from the same session and replace `%2` and `%5` below.
 
 ```sh
@@ -256,7 +267,7 @@ kovan accept ID
 kovan history --json
 ```
 
-- **Inbox** orders blocked panes, retained exits, open requests and completions. It omits handoff notes and raw screen text. Use `-t SESSION` for one session or `inbox --all` for one server. Incomplete scans return nonzero.
+- **Inbox** orders blocked panes, retained exits, open requests and completions. It omits handoff notes and raw screen text. Use `-t SESSION` for one session or `inbox --all` for one server. Add `--stale` to list only handoffs pending four hours or more. Incomplete scans return nonzero.
 - **Wait** accepts one or more of `working,idle,blocked,done,down,unknown`. It exits with 0 on a match, 124 on timeout (default 30 seconds) and 1 on errors, including a missing pane. Only a retained exit counts as `down`.
 - **Handoff** supports `discover`, `build` (default), `verify` and `decide`. The stages are labels. An operator can pass a task between different tools without granting execution rights. Use `kovan cancel ID` to close a request, including an old one after server shutdown. Cancellation never clears a pane.
 - **Recovery** uses `kovan restore ID %7` to copy the title to an empty pane and record the parent ID. Inspect the note in history. Agent conversations, processes and shell state are never restored. Each restore creates a separate record. If an interrupted update shows `assigning`, inspect the destination and retry `kovan accept ID` on that record to reconcile it.
@@ -328,6 +339,8 @@ The first command prints the planned command without connecting. The second uses
 | **q** | Close the sidebar |
 
 ## How it works
+
+![How KOVAN works: the rail and an attached tmux client share one terminal window, the client is read-only by default, the detector reports a state per pane, and the journal keeps handoffs and history on local disk.](docs/img/architecture.png)
 
 | Layer | Responsibility | Implementation |
 | --- | --- | --- |
