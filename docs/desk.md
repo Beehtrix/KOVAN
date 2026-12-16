@@ -2,20 +2,23 @@
 
 # The desk
 
-The desk is KOVAN's desktop view: a narrow **rail** on the left that lists every pane on a tmux server, and a **live tmux client** on the right. Select a pane in the rail and the right side switches to it. The rail never moves, so you always see which agents are working, waiting or finished.
+> [!IMPORTANT]
+> **Shared tmux server?** Use `kovan desk` to monitor without attaching a client. Older builds affected by [#17](https://github.com/umitkacar/KOVAN/issues/17) need `kovan -S /absolute/socket desk --groups teams.toml --monitor` with your own paths.
 
-**The desk is read-only by default.** The right side shows the selected pane live, but ignores typing and never resizes your windows. Add `--interactive` to type there, on a server that only you use.
+`kovan desk` lists agent states across a tmux server. Search with **/**, navigate with the arrow keys and press **q** to exit. The monitor never attaches a client, changes focus or forwards input.
+
+**Interactive layout.** On a personal server, `kovan desk --interactive` adds a live terminal to the right of the list. Select a pane to switch the terminal without moving the rail.
 
 ```text
 ┌─────────────────────────────┬────────────────────────────────────────┐
 │ ⬢ KOVAN   4 panes           │                                        │
 │▍ Frontend                 2 │                                        │
 │▌▶ design       ●   BLOCKED  │  the selected pane, live               │
-│   docs         ●      DONE  │  (read-only unless --interactive)      │
+│   docs         ●      DONE  │  (interactive mode only)               │
 │▍ Backend                  2 │                                        │
 │   api-tests 1 JOB ● WORKING │                                        │
 │   shell 4      ●     SHELL  │                                        │
-│ Read only · F9 Menu · / Find│                                        │
+│ F10 Type  · F9 Menu · / Find│                                        │
 └─────────────────────────────┴────────────────────────────────────────┘
 ```
 
@@ -33,14 +36,14 @@ The desk is KOVAN's desktop view: a narrow **rail** on the left that lists every
 | One rail across several machines | `kovan desk --machines machines.toml` | See [Machine desk](#machine-desk) |
 | Watch without a terminal on the right | `kovan -S SOCKET desk --groups FILE --monitor` | See [Read-only monitor](#read-only-monitor) |
 
-`kovan home` also uses the desk: when you open a pane from Home in a window at least 60 columns wide, Home starts a read-only desk for it. Panes on the `kovan` and `kovan-demo` servers, and any pane opened from a narrower window, attach directly instead, for typing, unless an activity feed manages that socket.
+Home opens a monitor for shared servers at any width. The `kovan` and `kovan-demo` servers open directly for typing unless an activity feed manages their socket.
 
 ## Start a desk
 
 Requirements:
 
 - A regular terminal, **outside tmux**. Desk refuses to nest inside another tmux client.
-- At least **60 columns**. The rail takes one third of the width, between 21 and 38 columns, and follows the window when you resize or maximize it.
+- For the interactive layout, allow at least **60 columns**. The rail takes a third of the width, between 21 and 38 columns.
 - At least one live pane on the server. The desk opens on the active pane, or the first live pane.
 - No other desk of yours on the same tmux server. A second one fails with `A KOVAN desk is already open for this server`.
 
@@ -51,12 +54,11 @@ kovan -S /path/to/socket desk
 kovan -L kovan desk --interactive --groups teams.toml   # options in this order
 ```
 
-The desk runs in its own private, short-lived tmux server. The right side is a tmux client attached to your source server with `ignore-size`, so the agent keeps its own PTY and your window sizes stay as they are. No pane is moved, restarted or reparented, and no keys are replayed. Closing the desk leaves every source session running.
+The interactive desk starts a temporary tmux server. Its source client requests `ignore-size`. A first or last client can still affect the window size. Closing the desk leaves the source session running.
 
 | Mode | Right side | Typing on the right |
 | --- | --- | --- |
-| `kovan desk` and another ordinary client is attached to the server | Read-only client (`attach-session -r`) | Ignored |
-| `kovan desk` and nobody else is attached | Nothing. Only the rail is shown, like the [monitor](#read-only-monitor), so a detached session is never resized | — |
+| `kovan desk` | Rail only, regardless of other clients | No input to the source |
 | `kovan desk --interactive` | Normal client | Goes to the pane |
 
 `--interactive` is refused with `Managed desks are read-only. Use the authorized input client.` when an [activity feed](cli.md#activity-and-the-read-only-desk) manages the source socket.
@@ -75,11 +77,11 @@ The desk runs in its own private, short-lived tmux server. The right side is a t
 
 The full list, including paging and text size, is in [Keyboard reference](keyboard.md#desk-rail).
 
-The rail refreshes every two seconds. With `--interactive`, typing on the right goes to the attached terminal exactly as in any tmux client, and the source server's own prefix key (usually **Ctrl-b**) still works there. In the read-only desk the right side ignores typing. The desk's private server has no prefix of its own.
+The rail refreshes every two seconds. With `--interactive`, typing on the right goes to the attached terminal exactly as in any tmux client, and the source server's own prefix key (usually **Ctrl-b**) still works there. The desk's private server has no prefix of its own.
 
 Things to know:
 
-- Switching panes changes the window selection of the source session. Other clients attached to the same session see that change.
+- In interactive mode, switching panes changes the window selection of the source session. Other clients attached to the same session see that change.
 - A pane in copy mode cannot be opened. Leave copy mode in its own window first.
 - If the right-hand client goes away (for example, its session is closed), the local desk closes. The machine desk keeps its rail instead, and you choose another row explicitly. Neither desk moves your keystrokes to a different pane by itself.
 - The groups file is read once when the desk starts. Reopen the desk after editing it.
@@ -185,7 +187,7 @@ kovan desk --machines machines.toml
 kovan desk --machines machines.toml --mesh
 ```
 
-Keys are the same as the local desk. A machine pane opens for typing, unless an activity feed manages that endpoint's socket, in which case it attaches read-only. The machines file format, SSH setup and cross-machine task proposals are in [Machine desk](machines.md).
+Each `[[machine]]` entry defaults to monitoring. Set `input = true` only for a personal endpoint where you intend to type. Managed endpoints always refuse interactive joins.
 
 ## Read-only monitor
 
@@ -195,7 +197,7 @@ kovan -S /path/to/socket desk --groups teams.toml --monitor
 
 The monitor shows the grouped rail for one server without attaching a terminal on the right, for example on a wall display that should never accept typing. It needs `-S` with a socket path and a groups file, in this order. It does not need 60 columns and takes no desk lock. Selecting a row does not open it. Search, scrolling, **r** and **q** work as usual, and the bottom line reads *Read only*.
 
-The plain `kovan desk` falls back to the same rail-only view when nobody else is attached to the source server.
+The plain `kovan desk` shows the same rail and keeps a single-desk lock.
 
 ## Related
 

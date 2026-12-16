@@ -14,12 +14,13 @@ KOVAN always runs the core next to its own executable and never a `tmux` found o
 | --- | --- | --- | --- |
 | Sidebar `kovan sidebar $S:@W` | `kovan` / `open` / `start` | A pane split on the left of your window (`split-window -bfhd`), marked `@kovan-sidebar=1`, `remain-on-exit off` | Lists the session's panes, focuses on Enter. Refuses to run unless its PID is the pane's PID. <!-- src/mux.rs:269-310, 931-983 --> |
 | Title watcher thread | Sidebar | Inside the sidebar process | Runs `tmux wait-for -E -F FILTER pane-title-changed` on the current server and wakes the sidebar on a title change in the session's windows. <!-- src/watch.rs:124-173 --> |
-| Desk (outer server) | `kovan desk` | A private tmux server `-L kovan-desk-PID-NANOS`, started with `-f /dev/null`, `exit-unattached on`, `status off`, no prefix key | Holds two panes. The source server receives no options. <!-- src/mux/home/desk.rs:87-242 --> |
-| Desk terminal (inner client) | Desk | Right pane of the desk | `env -u TMUX -u TMUX_PANE CORE -N -S SOURCE attach-session -Er -f ignore-size -t $S:@W.%P`, a read-only client of your source server with its own PTY. `desk --interactive` drops `-r`. `ignore-size` keeps your window sizes. If the source server has no ordinary attached client, the default desk starts no outer server and no inner client and runs the rail alone. <!-- src/mux/home/desk.rs:107-198 --> |
+| Monitor | `kovan desk` | Calling terminal | Lists the source without attaching a client. |
+| Desk (outer server) | `kovan desk --interactive` | A private tmux server `-L kovan-desk-PID-NANOS`, started with `-f /dev/null`, `exit-unattached on`, `status off`, no prefix key | Holds two panes. The source server receives no options. <!-- src/mux/home/desk.rs:87-242 --> |
+| Desk terminal | `desk --interactive` | Right pane | A source client uses `attach-session -E -f ignore-size` with a pinned target. A managed socket refuses this mode. |
 | `kovan internal-rail SOURCE FILE` | Desk | Left pane of the desk | Lists panes of the source server and moves the inner client with `switch-client -c TTY`. It first checks that the right pane, its TTY and PID, and exactly one matching source client are unchanged. <!-- src/mux/home/desk.rs:244-444 --> |
 | Desk lock | `kovan desk` | `$XDG_RUNTIME_DIR/kovan/desk-PID` (else `$HOME/.cache/kovan/desk-PID`), PID = source server | A directory locked with `flock` while the desk runs, so one desk per user and server. <!-- src/mux/home/desk.rs:41-61 --> |
-| Machine desk | `kovan desk --machines FILE` | A private server `-L kovan-machines-PID-MS` | Left: `kovan internal-machines FILE local\|mesh`. Right: `kovan machine-welcome`, replaced on each selection by `respawn-pane -k` with a `machine-join` command. <!-- src/mux/machines/desk.rs:14-113, 183-309 --> |
-| `kovan machine-join PIN` | Machine desk (locally or over `ssh -tt`) | Right pane of the machine desk | Rechecks the pin, then `exec`s a core client `attach-session -E -t $S:@W.%P`, with `-Er` (read-only) when an activity feed manages that socket. <!-- src/mux/machines.rs:414-432 --> |
+| Machine desk with an input-enabled host | `kovan desk --machines FILE` | A private server `-L kovan-machines-PID-MS` | Left: `kovan internal-machines FILE local\|mesh`. Right: `kovan machine-welcome`, replaced on each selection by `respawn-pane -k` with a `machine-join` command. <!-- src/mux/machines/desk.rs:14-113, 183-309 --> |
+| `kovan machine-join PIN --interactive` | Machine desk | Right pane | The route must allow input. The endpoint rechecks the pin, refuses managed sockets and uses `attach-session -E -f ignore-size`. |
 | Endpoint helpers `machine-inventory`, `machine-receive`, `machine-flow` | `machines`, `transfer`, `flow --via`, machine desk | Local child or `ssh -T` | Exchange bounded JSON: at most 4 MiB back, a 7-second deadline, the request on stdin. <!-- src/mux/machines.rs:585-630 --> |
 | Demo examples `kovan sample N` | `demo` | Panes of the `kovan-demo` server | Offline examples that publish pane reports. |
 | `flow watch` / `flow serve` | You | Foreground terminal | One-per-second scheduling loop, for 1–3600 s. <!-- src/mux/machines/flow.rs:696-728 --> |
@@ -33,7 +34,7 @@ flowchart LR
   end
   subgraph O["Private desk server: -L kovan-desk-PID-NANOS"]
     RAIL["left pane<br/>kovan internal-rail SOURCE FILE"]
-    INNER["right pane<br/>core client: attach-session -Er -f ignore-size<br/>(-E with --interactive)"]
+    INNER["right pane<br/>interactive client · attach-session -E -f ignore-size"]
   end
   subgraph S["Source tmux server (default, kovan or -L / -S)"]
     AG["agent and shell panes"]
@@ -41,11 +42,12 @@ flowchart LR
   end
   subgraph M["Private machine desk: -L kovan-machines-PID-MS"]
     MR["left pane<br/>kovan internal-machines FILE local|mesh"]
-    MJ["right pane<br/>machine-join PIN (local or ssh -tt)"]
+    MJ["right pane<br/>machine-join PIN --interactive (local or ssh -tt)"]
   end
   E["configured endpoints<br/>kovan -L SERVER machine-inventory"]
 
-  K -->|"new-session, argv only"| O
+  K -->|"desk --interactive"| O
+  K -->|"desk · monitor only"| S
   INNER ==>|"attached client, own PTY"| S
   RAIL -->|"list-panes / capture-pane, 3 s deadline"| S
   RAIL -->|"switch-client -c TTY"| INNER
@@ -103,7 +105,7 @@ Two locations hold files. Nothing else is written outside tmux.
 
 KOVAN only reads the optional activity feed (`KOVAN_ACTIVITY_FILE`, or `lib/kovan/activity.toml` under the installation prefix and the JSON file it names). It never writes either.
 
-The state directory is created with mode 0700. Both files are rewritten whole: serialized into a new `0600` file opened with create-exclusive (`.handoffs-PID-MS` or `.flow-PID-MS`), synced, renamed over the target, then the directory is synced. Writers hold an exclusive `flock` on the directory, which survives the rename. Handoff and Flow share that lock, and it is waited for without a timeout. A reader refuses the directory or a file that is not a real directory or regular file (a symbolic link counts as neither) or that has group or other permission bits (`handoff storage must be private and link-free`, `expected private ledger`). <!-- src/mux/journal.rs:79-131, 284-293 -->
+KOVAN writes private state through synced temporary files and atomic replacement. Writers wait up to one second for the shared directory lock. Flow and handoff operations release it before terminal queries and validate the saved snapshot again before committing. Flow retries a conflicting mutation up to three times. Accept and restore persist intent first and hold a separate claim for that handoff during the tmux write. A competing operation on the same record fails immediately. After a crash, inspect history and retry the same acceptance if necessary.
 
 Records are never deleted. `history` shows every record, including after the tmux server has exited.
 
@@ -207,7 +209,7 @@ KOVAN treats window names, pane titles, commands, labels, task titles, notes, sc
 
 | Failure | Behaviour |
 | --- | --- |
-| tmux server slow or gone | The query fails after 3 s. The sidebar shows the error and keeps polling. `inbox` reports `complete: false` and exits 1. `home` skips servers that are not running, and shows *Could not read sessions.* only when no session was found and another server failed. |
+| Shared or detached source server | The default desk reads pane metadata without attaching, preserving window geometry and input routing. |
 | Activity feed missing, stale or for another socket | Idle panes read `unknown` (`activity_unavailable`). Flow assigns nothing to them. Panes in other states keep their reading. |
 | Nobody attached to the source server | `kovan desk` shows the rail only and attaches nothing, so detached windows keep their size. |
 | Pane screen cannot be captured | `unknown` with `snapshot unavailable`. `inbox` counts it as an error, so the result is never reported as complete. |

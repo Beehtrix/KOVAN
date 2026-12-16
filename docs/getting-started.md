@@ -4,7 +4,7 @@
 
 This guide takes you from a fresh checkout to a working agent desk in about ten minutes. You build KOVAN, try the offline demo, open your first agent pane and pass your first task to another pane.
 
-KOVAN 0.9.0-alpha.2 runs on Linux, where it has been exercised locally. macOS is awaiting verification. You need no agent account, model API key or hosted service for anything on this page.
+KOVAN 0.9.0-alpha.2 runs on Linux, where it has been exercised locally. The arm64 macOS team also verified the local build, a clean install and nine integration scripts. The optional browser requires Linux. You need no agent account, model API key or hosted service for anything on this page.
 
 | Step | Time | You end with |
 | --- | --- | --- |
@@ -13,6 +13,8 @@ KOVAN 0.9.0-alpha.2 runs on Linux, where it has been exercised locally. macOS is
 | [3. First agent pane](#3-open-your-first-agent-pane) | 2 min | A real agent in a managed session with a sidebar |
 | [4. First handoff](#4-make-your-first-handoff) | 2 min | A task proposed, accepted and recorded |
 | [5. The desk](#5-keep-everything-in-one-rail) | 1 min | One rail across all your sessions |
+
+Try the [31-second video](media/kovan-tour.mp4) or [three examples](examples.md) before building.
 
 ## Build a matching pair
 
@@ -135,28 +137,31 @@ After acceptance, go to the destination pane and give the agent its instructions
 
 ## 5. Keep everything in one rail
 
+> [!IMPORTANT]
+> **Shared tmux server?** Use `kovan desk` to monitor without attaching a client. Older builds affected by [#17](https://github.com/umitkacar/KOVAN/issues/17) need `kovan -S /absolute/socket desk --groups teams.toml --monitor` with your own paths.
+
 When you have several sessions, the desk keeps one navigation rail on the left and a live view of the selected pane on the right. Run it from a regular terminal outside tmux, at least 60 columns wide:
 
 ```sh
-kovan -L kovan desk                 # read-only: watch and switch
+kovan -L kovan desk                 # monitor without attaching
 kovan -L kovan desk --interactive   # your own server: type on the right
 ```
 
 Press **F9** to focus the rail, select any pane and press **Enter**. Press **F10** to return to the terminal. Press **q** in the rail to close the desk. Your sessions keep running.
 
-The plain desk is **read-only**: typing on the right is ignored and your window sizes never change. If no other terminal is attached to that server, it shows only the rail and attaches nothing, so keep the session attached in another window to watch it here. Use `--interactive` to type, on a server that only you use. Group panes by team with a TOML file. See [The desk](desk.md).
+The default desk lists panes without adding a tmux client. Use `--interactive` only when you want a terminal alongside the list on your personal server.
 
 ### Pick a real workspace
 
 | You want | Command | What owns your input |
 | --- | --- | --- |
 | Inspect before opening | `kovan home`, then **p** | Read-only preview |
-| Open an existing pane | Select a pane in Home, then **Enter** | A read-only desk at 60 columns or more. Panes on the `kovan` and `kovan-demo` servers, or a narrower window, attach directly for typing |
+| Open an existing pane | Select a pane in Home, then **Enter** | Home opens a monitor for shared servers at any width. The `kovan` and `kovan-demo` servers open directly for typing unless an activity feed manages their socket. |
 | Keep a list beside an existing workspace | `kovan -L default -t studio desk` | Read-only by default. Use `desk --interactive` for a personal server. **F9** selects the rail and **F10** returns |
 | Start a managed shell | `kovan start studio` | A session named studio on the kovan socket |
 | Add a sidebar to the current window | `kovan open` inside that tmux window | Your existing pane keeps focus |
 
-The desk requires at least 60 columns. Give it a wider window if the list disappears. In GNOME Terminal, **Ctrl + plus**, **Ctrl + minus** and **Ctrl + 0** resize or reset the text. **Ctrl-b z** is tmux pane zoom. When attached through the default tmux binding, **Ctrl-b d** detaches without stopping the source session.
+The interactive desk requires at least 60 columns. Give it a wider window if the list disappears. In GNOME Terminal, **Ctrl + plus**, **Ctrl + minus** and **Ctrl + 0** resize or reset the text. **Ctrl-b z** is tmux pane zoom. When attached through the default tmux binding, **Ctrl-b d** detaches without stopping the source session.
 
 ## Where to go next
 

@@ -25,7 +25,7 @@ Keep that output private if it contains real project names.
 ## I can see a terminal but cannot type
 
 1. **You are in a preview.** The heading says *Preview / read only*. Press **Enter** or **o** to open the pane. A preview ignores ordinary typing on purpose.
-2. **The desk is read-only.** `kovan desk`, and Home when it opens a desk, attach a read-only client: the rail says *Read only*, and typing on the right is ignored. On a personal server, close the desk and run `kovan desk --interactive`. On a socket managed by an [activity feed](cli.md#activity-and-the-read-only-desk), use your own input client instead. A rail with no terminal on the right is the [monitor view](desk.md#read-only-monitor): nobody else was attached to the server, so KOVAN did not attach either.
+2. **The desk is in monitor mode.** Use `kovan desk --interactive` for a personal server. Each `[[machine]]` entry defaults to monitoring. Set `input = true` only for a personal endpoint where you intend to type. Managed endpoints always refuse interactive joins.
 3. **The desk rail has focus.** Press **F10** to return to the terminal on the right. **F9** goes back to the rail.
 4. **The sidebar has focus.** In the sidebar, **▌** marks the selection and **▸** the active pane. Press **Enter** to focus the selection, or **Tab** to return to the previous pane. **Esc** dismisses search and help.
 5. **The pane is in tmux copy mode.** Leave it with your configured binding (by default **q** or **Esc** in copy mode).
@@ -36,7 +36,7 @@ Keep that output private if it contains real project names.
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| Home attaches without a rail | The window is narrower than 60 columns, or the pane is on the `kovan` or `kovan-demo` server, so Home attaches directly | Widen the window and run `kovan -L default -t SESSION desk`, or use `kovan open` inside the session |
+| Home attaches without a rail | You selected a personal `kovan` or `kovan-demo` workspace | Use `kovan -L kovan desk` to monitor |
 | A new window has no sidebar | Sidebars belong to one window | Run `kovan open` in that window |
 | The sidebar closed after **Esc** | With no search and Needs You off, **Esc** closes the sidebar | Run `kovan open` again. In a demo, **Tab** in an example reopens it |
 
@@ -52,7 +52,7 @@ Keep that output private if it contains real project names.
 | `tmux list-panes failed; check session, target and socket` | No tmux server is listening on that name | Check `-L` / `-S`. `kovan desk` without them reads the `default` server |
 | `A KOVAN desk is already open for this server` | Another desk of yours holds the lock for this tmux server | Use the open desk, or close it with **q** first. One desk per server |
 | `Managed desks are read-only. Use the authorized input client.` | `desk --interactive` on a socket managed by `KOVAN_ACTIVITY_FILE` or `lib/kovan/activity.toml` | Use `kovan desk` to watch. Type through the input client that the feed's owner provides |
-| The rail opens without a terminal on the right | The source server has no ordinary attached client, so KOVAN shows the rail only and does not resize detached windows | Attach a normal client elsewhere first, or use `kovan desk --interactive` on a personal server |
+| The rail opens without a terminal on the right | Normal monitor mode | On a personal server use `desk --interactive` for a live terminal |
 | `Missing server identity` · `Missing runtime directory` · `Invalid desk directory` | The desk lock could not be created: no server PID, neither `XDG_RUNTIME_DIR` (absolute) nor `HOME` set, or the lock path is not a directory | Set `XDG_RUNTIME_DIR` or `HOME`, and check `$XDG_RUNTIME_DIR/kovan/` |
 | `Waiting for terminal` · `Ambiguous client` · `Unexpected desk layout` | The private desk layout was changed from outside | Close the desk with **q** and start it again |
 | `KOVAN desk closed unexpectedly` | The desk's private tmux server exited with an error | Retry. If it repeats, check `make core` and the [binary layout](getting-started.md#build-a-matching-pair) |

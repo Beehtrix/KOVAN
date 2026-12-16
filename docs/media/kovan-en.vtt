@@ -1,0 +1,25 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.000 line:13% align:center
+Three panes. One sidebar. Follow the offline KOVAN demo.
+
+00:00:03.000 --> 00:00:07.000 line:13% align:center
+In the design pane, Claude is waiting for a decision about labels.
+
+00:00:07.000 --> 00:00:10.000 line:13% align:center
+Press Enter in this example to change its state to working.
+
+00:00:10.000 --> 00:00:14.000 line:13% align:center
+Press Tab to enter the sidebar. Type slash, then api.
+
+00:00:14.000 --> 00:00:18.000 line:13% align:center
+Press Enter once. The active marker moves to api-tests.
+
+00:00:18.000 --> 00:00:22.000 line:13% align:center
+Press Enter to finish the example run. The sample shows 12 tests passed.
+
+00:00:22.000 --> 00:00:27.000 line:13% align:center
+The task board shows one task in progress and two done. Read it from a second shell.
+
+00:00:27.000 --> 00:00:31.000 line:13% align:center
+Run kovan demo after building KOVAN. No model account is required.

@@ -37,16 +37,19 @@ Replace the example values in a dedicated TOML file. Point each optional `progra
 
 ```toml
 [[machine]]
+input = true
 name = "local"
 socket = "/absolute/path/to/local.sock"
 
 [[machine]]
+input = true
 name = "east"
 ssh = "lab-east"
 server = "qa-east-01"
 program = "/opt/lab/bin/kovan"
 
 [[machine]]
+input = true
 name = "west"
 ssh = "lab-west"
 server = "qa-west-01"
