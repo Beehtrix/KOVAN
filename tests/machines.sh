@@ -18,9 +18,11 @@ cat >"$file" <<EOF
 [[machine]]
 name = "east"
 socket = "$east"
+input = true
 [[machine]]
 name = "west"
 socket = "$west"
+input = true
 EOF
 create_host() {
     tmux -S "$1" -f /dev/null new-session -d -s studio -n code -x 100 -y 32 /bin/cat -u
@@ -38,6 +40,8 @@ echo "$inventory"
 a=$(awk '$1 ~ /^east\//{print $1}' <<<"$inventory")
 b=$(awk '$1 ~ /^west\//{print $1}' <<<"$inventory")
 [[ -n "$a" && -n "$b" ]]
+reject "$bin" -S "$east" machine-join "${a#east/}"
+grep -q "explicit input" "$root/rejected.log"
 propose() {
     "$bin" transfer "$file" "$a" "$b" --id job-01 --note "$1" --stage verify
 }
@@ -52,8 +56,10 @@ propose 'Compare results' | jq -e '.state=="accepted"' >/dev/null
 "$bin" -S "$west" -t studio list | jq -e '.[0].task=="Check both themes"' >/dev/null
 echo 'PASS  colliding pane IDs, receipt, idempotent retry, conflict and manual acceptance'
 
-tmux -S "$display" -f /dev/null new-session -d -s display -x 140 -y 32 \
-    /usr/bin/env -u TMUX -u TMUX_PANE "$bin" desk --machines "$file"
+start_desk() {
+    tmux -S "$display" -f /dev/null new-session -d -s display -x 140 -y 32 \
+        /usr/bin/env -u TMUX -u TMUX_PANE "$bin" desk --machines "$1"
+}
 screen() { tmux -S "$display" capture-pane -p -t '=display:'; }
 wait_text() {
     for try in {1..140}; do
@@ -76,6 +82,22 @@ choose() {
     done
     screen; return 1
 }
+grep -v '^input =' "$file" > "$root/observe.toml"
+start_desk "$root/observe.toml"
+wait_text Alpha
+wait_text Beta
+input Enter
+sleep .2
+for sock in "$east" "$west"; do
+    [[ -z $(tmux -S "$sock" list-clients -F '#{client_pid}') ]]
+done
+input q
+for try in {1..100}; do
+    if ! tmux -S "$display" has-session -t '=display' 2>/dev/null; then break; fi
+    sleep .05
+done
+echo 'PASS  default machine inventory attaches no clients'
+start_desk "$file"
 wait_text Alpha
 wait_text Beta
 for name in east west east; do
@@ -85,6 +107,7 @@ for name in east west east; do
     esac
     choose "$name" "$sock"
     sleep .15
+    [[ $(tmux -S "$sock" list-clients -F '#{client_flags}') == *ignore-size* ]]
     input -l "typed-$name"
     wait_text "typed-$name"
     wait_text KOVAN

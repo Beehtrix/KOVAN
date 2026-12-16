@@ -24,12 +24,12 @@ use wait_timeout::ChildExt;
 
 const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan                                Home outside tmux, sidebar inside tmux
-  kovan desk [--groups FILE]           Read-only terminal with a persistent rail
+  kovan desk [--groups FILE]           Monitor without attaching a client
   kovan desk --interactive [--groups FILE]  Type on an unmanaged personal server
   kovan -S PATH desk --groups FILE --monitor   Read-only worker visibility
   kovan machines FILE [--json]         Live inventory from explicitly configured hosts
   kovan roster [--local] [--json]                Optional read-only mesh-list roster
-  kovan desk --machines FILE [--mesh]  One rail across local and SSH machines
+  kovan desk --machines FILE [--mesh]  Monitor hosts, input requires input=true per host
   kovan flow PROJECT status          Agent freshness, capacity and task progress
   kovan flow --help                  Dispatch, acknowledge, track, answer and review
   kovan transfer FILE FROM TO --id REQUEST --note TEXT [--stage STAGE]

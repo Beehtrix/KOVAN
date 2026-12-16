@@ -28,16 +28,6 @@ pub(in crate::mux) fn managed(source: &str) -> bool {
     super::activity::Feed::load().managed(source)
 }
 
-pub(in crate::mux) fn has_sizing_client(mux: &Mux) -> io::Result<bool> {
-    let clients = mux.query(&["-N", "list-clients", "-F", "#{client_flags}"])?;
-    Ok(clients.lines().any(|line| {
-        line.split(',').any(|flag| flag == "attached")
-            && !line
-                .split(',')
-                .any(|flag| matches!(flag, "ignore-size" | "control-mode" | "suspended"))
-    }))
-}
-
 fn desk_lock(mux: &Mux, target: &str) -> io::Result<std::fs::File> {
     let server = mux.query(&["-N", "display-message", "-p", "-t", target, "#{pid}"])?;
     let pid = server
@@ -110,9 +100,9 @@ pub(super) fn launch(
             "Managed desks are read-only. Use the authorized input client.",
         ));
     }
-    // tmux counts ignore-size clients when there is no normal terminal at all.
-    // Do not become the first client and silently change a detached window.
-    if !interactive && !has_sizing_client(mux)? {
+    // Even an ignore-size read-only client can become the implicit client
+    // for another process's tmux commands. Observers never attach.
+    if !interactive {
         let config = if file == "-" {
             Groups::default()
         } else {
@@ -144,11 +134,7 @@ pub(super) fn launch(
     // The first command attaches the only UI client. All options below
     // belong to its disposable server. The source server receives no options.
     let mut display = Command::new(crate::core_path());
-    if interactive {
-        display.env_remove("KOVAN_OBSERVER");
-    } else {
-        display.env("KOVAN_OBSERVER", "1");
-    }
+    display.env_remove("KOVAN_OBSERVER");
     let result = display
         .env_remove("TMUX")
         .env_remove("TMUX_PANE")
@@ -172,7 +158,7 @@ pub(super) fn launch(
             "-S",
             &source,
             "attach-session",
-            if interactive { "-E" } else { "-Er" },
+            "-E",
             "-f",
             "ignore-size",
             "-t",

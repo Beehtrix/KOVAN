@@ -37,6 +37,8 @@ struct Machine {
     socket: Option<String>,
     #[serde(default)]
     server: Option<String>,
+    #[serde(default)]
+    input: bool,
 }
 
 fn load(file: &str) -> io::Result<Vec<Machine>> {
@@ -291,6 +293,14 @@ impl Machine {
         if let Some(p) = pin {
             cmd.arg(p.encode());
         }
+        if verb == "machine-join" {
+            if !self.input || !tty || pin.is_none() {
+                return Err(io::Error::other(
+                    "monitor only: explicit input required for this machine",
+                ));
+            }
+            cmd.arg("--interactive");
+        }
         Ok(cmd)
     }
     fn request(
@@ -411,18 +421,23 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
             Ok(())
         }
 
-        ("machine-join", [encoded]) => {
+        ("machine-join", [_]) => Err(io::Error::other("explicit input required for machine-join")),
+        ("machine-join", [encoded, "--interactive"]) => {
             let p = Pin::parse(encoded)?;
             check_target(mux, &p)?;
             let socket =
                 mux.query(&["display-message", "-p", "-t", &p.dest(), "#{socket_path}"])?;
-            let locked = super::home::desk::managed(&socket);
+            if super::home::desk::managed(&socket) {
+                return Err(io::Error::other("managed machine is monitor only"));
+            }
             Err(Command::new(crate::core_path())
                 .args(&mux.socket)
                 .args([
                     "-N",
                     "attach-session",
-                    if locked { "-Er" } else { "-E" },
+                    "-E",
+                    "-f",
+                    "ignore-size",
                     "-t",
                     &p.dest(),
                 ])
@@ -634,12 +649,13 @@ mod tests {
     use super::*;
     #[test]
     fn endpoints_and_pins_are_explicit() {
-        let host = Machine {
+        let mut host = Machine {
             name: "east".into(),
             ssh: Some("build-box".into()),
             program: None,
             socket: None,
             server: None,
+            input: false,
         };
         assert!(validate(std::slice::from_ref(&host)).is_ok());
         assert!(validate(&[host.clone(), host.clone()]).is_err());
@@ -652,6 +668,14 @@ mod tests {
         ] {
             assert!(Pin::parse(raw).is_err());
         }
+        assert!(host
+            .command(
+                "machine-join",
+                Some(&Pin::parse("2.3.4.5.6.7").unwrap()),
+                true
+            )
+            .is_err());
+        host.input = true;
         let cmd = host
             .command(
                 "machine-join",
@@ -670,7 +694,8 @@ mod tests {
             "-L",
             "kovan",
             "machine-join",
-            "2.3.4.5.6.7"
+            "2.3.4.5.6.7",
+            "--interactive"
         ]));
     }
 }

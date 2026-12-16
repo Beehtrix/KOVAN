@@ -109,6 +109,14 @@ fn amp_approval_live(screen: &str) -> bool {
             }))
 }
 
+// A side panel adds padding and a vertical border to the empty composer.
+// Do not strip arbitrary text after a pipe in a draft.
+pub(crate) fn side_placeholder(row: &str) -> bool {
+    row.trim_end()
+        .strip_suffix('│')
+        .is_some_and(|left| left.ends_with(' ') && left.trim_end() == "› Ask Codex to do anything")
+}
+
 /// Return state and a rule identifier, never the pane's text or title.
 pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
     let Some(id) = canonical_agent(agent) else {
@@ -133,7 +141,7 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
             .take(12)
             .any(|line| {
                 matches!(
-                    line,
+                    line.trim_end_matches('│').trim_end(),
                     "New activity · ↓ Back to bottom · esc"
                         | "↓ Back to bottom · esc"
                         | "↓ Back to bottom"
@@ -233,15 +241,18 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
                 .filter(|s| !s.is_empty())
                 .take(6)
                 .collect();
-            if let Some(pos) = tail
-                .iter()
-                .position(|l| matches!(*l, "›" | "› Ask Codex to do anything"))
-            {
+            if let Some(pos) = tail.iter().position(|l| l.starts_with('›')) {
+                let side = side_placeholder(tail[pos]);
+                let footer = tail[0].trim_end_matches('│').trim_end();
+                if !side && !matches!(tail[pos], "›" | "› Ask Codex to do anything") {
+                    return (state.into(), rule.into());
+                }
                 // The compact UI omits the separator rule. Require the exact
                 // untouched placeholder, a model marker and the shortcuts line.
                 if (2..=5).contains(&pos)
-                    && tail[pos] == "› Ask Codex to do anything"
-                    && tail[0].contains("? for shortcuts")
+                    && (tail[pos] == "› Ask Codex to do anything" || side)
+                    && (footer.contains("? for shortcuts")
+                        || (side && footer == "← for agents · ^/ for side"))
                     && tail[1..pos].iter().any(|line| {
                         line.contains('·')
                             && line.split_whitespace().any(|word| {
@@ -436,6 +447,24 @@ mod tests {
             "unknown"
         );
     }
+    #[test]
+    fn side_panel_requires_empty_input_and_a_live_footer() {
+        let frame="› Ask Codex to do anything   │\nGPT-6.3-Astra medium · 36% left   │\n← for agents · ^/ for side   │";
+        for title in ["", "host"] {
+            assert_eq!(classify("codex", frame, title).0, "idle");
+        }
+        for changed in [
+            frame.replace("anything", "anything draft"),
+            frame.replace("GPT-6.3", "example"),
+            frame.replace("medium", "queued"),
+            frame.replace("^/ for side", "esc to interrupt"),
+            format!("Earlier messages available    │\n{frame}"),
+            format!("• Working (1m 4s • esc to interrupt)\n{frame}"),
+        ] {
+            assert_ne!(classify("codex", &changed, "").0, "idle", "{changed}");
+        }
+    }
+
     #[test]
     fn codex_compact_model_footer_needs_an_empty_live_composer() {
         let frame="› Ask Codex to do anything\nGPT-6.x Astra · demo · medium\n← to return · ? for shortcuts";

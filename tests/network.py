@@ -28,17 +28,18 @@ def check(ok, message):
 def load(path):
     config = tomllib.loads(path.read_text(encoding="utf-8"))
     rows = config["machine"]
+    check(all(m.get("input") is True for m in rows), "explicit input required for isolated test hosts")
     hosts = {m["name"]: m for m in rows}
     check(len(rows) == 3 and set(hosts) == set(NAMES), "expected local, east, west")
     check(
-        set(hosts["local"]) == {"name", "socket"}, "expected an isolated local socket"
+        set(hosts["local"]) == {"name", "socket", "input"}, "expected an isolated local socket"
     )
     sock = Path(hosts["local"]["socket"])
     check(sock.is_absolute() and sock.is_socket(), "local socket unavailable")
     for name in ("east", "west"):
         m = hosts[name]
         check(
-            set(m) <= {"name", "server", "ssh", "program"}, "unexpected machine field"
+            set(m) <= {"name", "server", "ssh", "program", "input"}, "unexpected machine field"
         )
         check(
             ALIAS.fullmatch(m["ssh"]) and NAME.fullmatch(m["server"]),

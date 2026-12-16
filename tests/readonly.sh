@@ -48,10 +48,8 @@ before=$(source_tmux list-windows -t lab -F '#{window_id} #{window_width}x#{wind
 display_tmux -f /dev/null new-session -d -s view -x 100 -y 28 /usr/bin/env -u TMUX -u TMUX_PANE "$bin" -S "$source_socket" -t lab desk
 wait_view Beta
 assert_safe() {
-  local flags
-  flags=$(source_tmux list-clients -f "#{!=:#{client_pid},$owner}" -F '#{client_flags}')
-  echo "$flags"
-  [[ "$flags" != *$'\n'* && "$flags" == *read-only* && "$flags" == *ignore-size* ]]
+  [[ $(source_tmux list-clients -F '#{client_pid}') == "$owner" ]]
+  [[ $(source_tmux display-message -p -t lab '#{window_name}') == Alpha ]]
   [[ "$(source_tmux list-windows -t lab -F '#{window_id} #{window_width}x#{window_height}')" == "$before" ]]
 }
 assert_safe
@@ -61,11 +59,6 @@ sleep .2
 display_tmux send-keys -t '=view:' / Beta
 wait_view '/ Beta'
 display_tmux send-keys -t '=view:' Enter
-for i in {1..100}; do
-  [[ $(source_tmux list-clients -f "#{!=:#{client_pid},$owner}" -F '#{window_name}') == Beta ]] && break
-  sleep .05
-done
-[[ $(source_tmux list-clients -f "#{!=:#{client_pid},$owner}" -F '#{window_name}') == Beta ]]
 assert_safe
 display_tmux send-keys -t '=view:' -l 'private-control-two'
 display_tmux new-window -d -t view: -n duplicate /usr/bin/env -u TMUX -u TMUX_PANE "$bin" -S "$source_socket" -t lab desk
@@ -75,4 +68,12 @@ assert_safe
 for win in Alpha Beta; do
   [[ -z $(source_tmux capture-pane -p -t "lab:$win") ]]
 done
-echo 'PASS  single read-only client, input ignored, window switch, original geometry preserved'
+source_tmux send-keys -t lab:Alpha.0 -l x
+source_tmux send-keys -t lab:Alpha.0 Enter
+for i in {1..50}; do
+  if source_tmux capture-pane -p -t lab:Alpha.0 | grep -qx x; then break; fi
+  sleep .05
+done
+source_tmux capture-pane -p -t lab:Alpha.0 | grep -qx x
+assert_safe
+echo 'PASS  zero observer clients, external input, focus and original geometry preserved'

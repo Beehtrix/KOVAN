@@ -280,8 +280,7 @@ fn store_at(dir: &Path) -> io::Result<(File, Store)> {
         meta.is_dir() && meta.permissions().mode() & 0o077 == 0,
         "expected private state directory",
     )?;
-    let lock = File::open(dir)?;
-    lock.lock()?;
+    let lock = journal::lock_state(dir)?;
     let path = dir.join("flow-v1.json");
     let db = match fs::symlink_metadata(&path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Store::default(),
@@ -455,7 +454,9 @@ pub(super) fn empty_composer(kind: &str, screen: &str) -> bool {
             .iter()
             .take(6)
             .find(|s| s.starts_with('›'))
-            .is_some_and(|row| *row == "› Ask Codex to do anything"),
+            .is_some_and(|row| {
+                *row == "› Ask Codex to do anything" || crate::detect::side_placeholder(row)
+            }),
         "claude" => tail.windows(3).any(|rows| {
             let border = |s: &str| s.starts_with("────") && s.chars().all(|c| c == '─');
             border(rows[0]) && matches!(rows[1], "❯" | "❯ ") && border(rows[2])
@@ -467,7 +468,28 @@ pub(super) fn empty_composer(kind: &str, screen: &str) -> bool {
 fn execute(mux: &Mux, project: &str, args: &[&str]) -> io::Result<Value> {
     session_name(project)?;
     let dir = journal::directory()?;
-    let (lock, mut db) = store_at(&dir)?;
+    for _ in 0..4 {
+        let (lock, mut db) = store_at(&dir)?;
+        drop(lock);
+        let before = serde_json::to_vec(&db)?;
+        let out = evaluate(mux, project, args, &mut db)?;
+        if serde_json::to_vec(&db)? == before {
+            return Ok(out);
+        }
+        // Scans and confirmations run outside the directory lock. Re-evaluate
+        // a competing mutation against current state before reporting success.
+        let (lock, current) = store_at(&dir)?;
+        if serde_json::to_vec(&current)? == before {
+            save(&dir, &lock, &db)?;
+            return Ok(out);
+        }
+    }
+    Err(io::Error::other(
+        "Flow ledger changed repeatedly; retry the command",
+    ))
+}
+
+fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Result<Value> {
     let at = now();
     let out = match args {
         ["enroll", name, skill, pane] => {
@@ -638,7 +660,6 @@ fn execute(mux: &Mux, project: &str, args: &[&str]) -> io::Result<Value> {
         }
         _ => return Err(io::Error::other(HELP)),
     };
-    save(&dir, &lock, &db)?;
     Ok(out)
 }
 
@@ -647,6 +668,8 @@ fn execute(mux: &Mux, project: &str, args: &[&str]) -> io::Result<Value> {
 fn inventory_once(mux: &Mux, project: &str, name: &str) -> io::Result<()> {
     let dir = journal::directory()?;
     let (lock, mut db) = store_at(&dir)?;
+    drop(lock);
+    let before = serde_json::to_vec(&db)?;
     let w = db
         .workers
         .iter()
@@ -666,6 +689,10 @@ fn inventory_once(mux: &Mux, project: &str, name: &str) -> io::Result<()> {
     let id = j.id.clone();
     for action in ["seen", "accept", "started"] {
         j.advance(action, name, &attempt, &[], now())?;
+    }
+    let (lock, current) = store_at(&dir)?;
+    if serde_json::to_vec(&current)? != before {
+        return Ok(());
     }
     save(&dir, &lock, &db)?;
     drop(lock);
@@ -931,6 +958,15 @@ mod tests {
         ));
         let screen="› Ask Codex to do anything\nGPT-6.x Astra · demo · medium\n← to return · ? for shortcuts";
         assert!(empty_composer("codex", screen));
+        let side = screen.replace("anything", "anything   │").replace(
+            "← to return · ? for shortcuts",
+            "← for agents · ^/ for side",
+        );
+        assert!(empty_composer("codex", &side));
+        assert!(!empty_composer(
+            "codex",
+            &side.replace("anything", "anything draft")
+        ));
         for changed in [
             format!("Queued messages\n{screen}"),
             screen.replace("anything", "anything  "),

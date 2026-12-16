@@ -880,11 +880,10 @@ fn run(mux: Mux, groups: Groups, file: Option<&str>) -> io::Result<()> {
             Open::Shell => local.start("main", false, false),
             Open::Remote(host) => crate::extras::remote(&host, "main", false),
             Open::Attach(target, sid, id) => {
-                if crossterm::terminal::size()?.0 < 60
-                    || target
-                        .socket
-                        .last()
-                        .is_some_and(|s| s == "kovan" || s == "kovan-demo")
+                if target
+                    .socket
+                    .last()
+                    .is_some_and(|s| s == "kovan" || s == "kovan-demo")
                 {
                     attach(&target, &sid, &id)
                 } else {
@@ -914,15 +913,12 @@ fn attach(target: &Mux, sid: &str, id: &str) -> io::Result<()> {
     }
     let dest = format!("{}:{}.{}", pane.session, pane.window, pane.id);
     let socket = target.query(&["display-message", "-p", "-t", &dest, "#{socket_path}"])?;
-    let readonly = desk::managed(&socket);
+    if desk::managed(&socket) {
+        return desk::launch(target, sid, id, None, false);
+    }
     let result = Command::new(crate::core_path())
         .args(&target.socket)
-        .args([
-            "attach-session",
-            if readonly { "-Er" } else { "-E" },
-            "-t",
-            &dest,
-        ])
+        .args(["attach-session", "-E", "-t", &dest])
         .status()?;
     if result.success() {
         Ok(())
