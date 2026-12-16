@@ -52,7 +52,7 @@ Use this candidate's checkout for the commands below. Check the installed versio
 Use a regular terminal outside tmux. You need **Rust 1.89+**, Cargo, Git, make, a C compiler, pkg-config, bison, and the libevent and ncurses development files. KOVAN builds its own tmux 3.8a client from the source snapshot in this repository.
 
 ```sh
-git clone --branch queue/007-desktop-tour https://github.com/umitkacar/KOVAN.git
+git clone https://github.com/umitkacar/KOVAN.git
 cd KOVAN
 cargo fetch --locked
 make
@@ -74,7 +74,7 @@ The initial Cargo fetch prepares the Rust dependencies. You can skip it on a mac
 | Organizing work | `kovan board` | Open the four-column task board |
 | Reading a change | `kovan review` | Review unstaged changes to tracked files |
 | Comparing live endpoints | `kovan machines machines.toml` | See a fresh list with machine-qualified targets |
-| Keeping the machine list visible | `kovan desk --machines machines.toml` | Choose an endpoint and type into its real terminal |
+| Monitoring multiple servers | `kovan desk --machines machines.toml` | See every configured machine. Enable typing per host with `input = true` |
 | Inspecting the optional local roster | `kovan roster` | Get a read-only view when mesh-list is installed |
 | Previewing a site | `kovan browse` | Open an optional WebKit companion on Linux |
 
@@ -181,9 +181,9 @@ The examples use their own `kovan-demo` socket and `demo` session. Reserve that 
 ### One window, two surfaces
 
 > [!IMPORTANT]
-> **Shared tmux server?** Use `kovan -S /absolute/socket desk --groups teams.toml --monitor` with your own socket path and groups file. This mode never attaches. In alpha.2 an attached read-only desk can interrupt input from other tools. See [issue #17](https://github.com/umitkacar/KOVAN/issues/17). The offline demo uses a private server.
+> **Shared tmux server?** Use `kovan desk` to monitor without attaching a client. Older builds affected by [#17](https://github.com/umitkacar/KOVAN/issues/17) need `kovan -S /absolute/socket desk --groups teams.toml --monitor` with your own paths.
 
-Use `kovan` to pick a terminal. The team list stays on the left. A single-server desk opens read-only by default. If no normal client supplies a size, KOVAN shows a monitor without attaching. The source process and pane IDs stay intact. On a personal server, choose `desk --interactive` for typing. The managed activity configuration disables that option on the configured socket.
+Run `kovan desk` to check who needs you without changing focus or window size. On your own server, `kovan desk --interactive` keeps the team list on the left and a live terminal on the right. Each `[[machine]]` entry defaults to monitoring. Set `input = true` only for a personal endpoint where you intend to type. Managed endpoints always refuse interactive joins.
 
 - **F9** moves focus to the rail. Type **/** to search and **Enter** to switch. **F10** returns to the terminal.
 - **Ctrl-b d** detaches the right client. Press **q** in the rail to close the view. Use **Ctrl-b** with your own binding if you changed the prefix.
@@ -223,7 +223,7 @@ Remove these overrides when switching tools with `tmux set-option -pu @kovan-nam
 
 ### Open a terminal for typing
 
-Click a pane or press **Enter** to attach to the real tmux session. From Home, **Ctrl-b d** detaches and returns to the picker. Selecting a window in a shared session can change what other attached clients see. If the pane is in copy mode, exit copy mode in the original window first.
+Home opens a monitor for shared servers at any width. The `kovan` and `kovan-demo` servers open directly for typing unless an activity feed manages their socket. Use **Ctrl-b d** to detach from a direct connection or **q** to leave the monitor.
 
 Press **p** to inspect a pane without attaching. The preview is read-only. **Open terminal**, **Enter** or **o** opens the selected workspace. **Esc** goes back. Use `desk --interactive` for an unmanaged personal server when you want to type. Ordinary text typed into a preview is never forwarded.
 
@@ -369,7 +369,7 @@ The first command prints the planned command without connecting. The second uses
 
 ## How it works
 
-![How KOVAN works: the rail and an attached tmux client share one terminal window, the client is read-only by default, the detector reports a state per pane, and the journal keeps handoffs and history on local disk.](docs/img/architecture.png)
+![In interactive mode the rail and a tmux client share one window. The detector reads pane state and the journal records handoffs locally.](docs/img/architecture.png)
 
 | Layer | Responsibility | Implementation |
 | --- | --- | --- |

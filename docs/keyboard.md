@@ -26,7 +26,7 @@ Every key KOVAN handles, per screen, taken from the input handlers in the source
 | **↑ ↓** · **j k** · mouse wheel | Move the selection |
 | **PgUp PgDn** | Move by one page |
 | **Home End** | First or last pane |
-| **Enter** · **o** · click a pane | Open the selected pane. In a window at least 60 columns wide this starts a read-only [desk](desk.md). Panes on the `kovan` and `kovan-demo` servers, or a narrower window, attach directly for typing |
+| **Enter** · **o** · click a pane | Home opens a monitor for shared servers at any width. The `kovan` and `kovan-demo` servers open directly for typing unless an activity feed manages their socket. |
 | **p** | Toggle a read-only preview of the selected pane |
 | **/** | Search session, pane name, window, task, pane ID, badge (`shell`, `idle`, `working`, …) and agent |
 | **n** | Toggle Needs You: only BLOCKED, DONE and DOWN panes |
@@ -106,7 +106,7 @@ The same keys work in the local desk and the machine desk. See [The desk](desk.m
 | **+ - =** | Larger, smaller, reset text size, outside search (GNOME Terminal on X11) |
 | **q** | Close the desk, outside search. Source sessions keep running |
 
-The desk's own tmux server has no prefix key and has the mouse enabled. In `desk --interactive`, the source server's prefix (usually **Ctrl-b**) works as usual inside the right-hand terminal. In the default read-only desk, the right-hand terminal ignores typing, and **F9**, **F10** and the rail keys still work. The [read-only monitor](desk.md#read-only-monitor), and a plain desk with nobody else attached to the server, show only the rail: the navigation keys work but **Enter** does not open panes, and **q** exits.
+In `desk --interactive`, the source prefix (usually **Ctrl-b**) works in the right terminal. Both the default desk and the [explicit monitor](desk.md#read-only-monitor) show only the rail. Use navigation keys to browse and **q** to exit. **Enter** opens no terminal in the monitor.
 
 ## Task board
 

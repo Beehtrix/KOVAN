@@ -37,7 +37,7 @@ KOVAN ships two executables that must stay together: the Rust client `kovan` and
 Run these in a regular terminal outside tmux:
 
 ```sh
-git clone --branch queue/007-desktop-tour https://github.com/umitkacar/KOVAN.git
+git clone https://github.com/umitkacar/KOVAN.git
 cd KOVAN
 cargo fetch --locked      # the only step that uses the network
 make                      # builds target/core/tmux, then target/release/kovan
@@ -138,30 +138,30 @@ After acceptance, go to the destination pane and give the agent its instructions
 ## 5. Keep everything in one rail
 
 > [!IMPORTANT]
-> **Shared tmux server?** Use `kovan -S /absolute/socket desk --groups teams.toml --monitor` with your own socket path and groups file. This mode never attaches. In alpha.2 an attached read-only desk can interrupt input from other tools. See [issue #17](https://github.com/umitkacar/KOVAN/issues/17). The offline demo uses a private server.
+> **Shared tmux server?** Use `kovan desk` to monitor without attaching a client. Older builds affected by [#17](https://github.com/umitkacar/KOVAN/issues/17) need `kovan -S /absolute/socket desk --groups teams.toml --monitor` with your own paths.
 
 When you have several sessions, the desk keeps one navigation rail on the left and a live view of the selected pane on the right. Run it from a regular terminal outside tmux, at least 60 columns wide:
 
 ```sh
-kovan -L kovan desk                 # read-only: watch and switch
+kovan -L kovan desk                 # monitor without attaching
 kovan -L kovan desk --interactive   # your own server: type on the right
 ```
 
 Press **F9** to focus the rail, select any pane and press **Enter**. Press **F10** to return to the terminal. Press **q** in the rail to close the desk. Your sessions keep running.
 
-The plain desk is **read-only**: typing on the right is ignored and the desk requests `ignore-size`. If the last normal client disconnects, check the source dimensions again. If no other terminal is attached to that server, it shows only the rail and attaches nothing, so keep the session attached in another window to watch it here. Use `--interactive` to type, on a server that only you use. Group panes by team with a TOML file. See [The desk](desk.md).
+The default desk lists panes without adding a tmux client. Use `--interactive` only when you want a terminal alongside the list on your personal server.
 
 ### Pick a real workspace
 
 | You want | Command | What owns your input |
 | --- | --- | --- |
 | Inspect before opening | `kovan home`, then **p** | Read-only preview |
-| Open an existing pane | Select a pane in Home, then **Enter** | A read-only desk at 60 columns or more. Panes on the `kovan` and `kovan-demo` servers, or a narrower window, attach directly for typing |
+| Open an existing pane | Select a pane in Home, then **Enter** | Home opens a monitor for shared servers at any width. The `kovan` and `kovan-demo` servers open directly for typing unless an activity feed manages their socket. |
 | Keep a list beside an existing workspace | `kovan -L default -t studio desk` | Read-only by default. Use `desk --interactive` for a personal server. **F9** selects the rail and **F10** returns |
 | Start a managed shell | `kovan start studio` | A session named studio on the kovan socket |
 | Add a sidebar to the current window | `kovan open` inside that tmux window | Your existing pane keeps focus |
 
-The desk requires at least 60 columns. Give it a wider window if the list disappears. In GNOME Terminal, **Ctrl + plus**, **Ctrl + minus** and **Ctrl + 0** resize or reset the text. **Ctrl-b z** is tmux pane zoom. When attached through the default tmux binding, **Ctrl-b d** detaches without stopping the source session.
+The interactive desk requires at least 60 columns. Give it a wider window if the list disappears. In GNOME Terminal, **Ctrl + plus**, **Ctrl + minus** and **Ctrl + 0** resize or reset the text. **Ctrl-b z** is tmux pane zoom. When attached through the default tmux binding, **Ctrl-b d** detaches without stopping the source session.
 
 ## Where to go next
 

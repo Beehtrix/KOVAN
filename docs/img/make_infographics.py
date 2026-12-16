@@ -90,16 +90,16 @@ def handoff_states() -> list[str]:
 
 def architecture():
     fig, ax = canvas("How KOVAN works",
-                     "One terminal window, a navigator that never hides, and your existing tmux sessions untouched.")
+                     "Monitor without attaching, or open an interactive terminal on your own server.")
     # Terminal window frame
     ax.add_patch(FancyBboxPatch((0.035, 0.08), 0.56, 0.74, boxstyle="round,pad=0.01,rounding_size=0.02",
                                 fc="white", ec=INK, lw=1.6))
-    ax.text(0.05, 0.80, "Your terminal window  ·  kovan desk", fontsize=11, color=MUTED, va="top")
+    ax.text(0.05, 0.80, "Your terminal window  ·  kovan desk --interactive", fontsize=11, color=MUTED, va="top")
     box(ax, 0.05, 0.11, 0.16, 0.64, "Rail",
         "Groups and agents\nlive state per pane\n\n/  search\nEnter  switch\nF9  rail\nF10  terminal", fill=HONEY_SOFT,
         edge=HONEY)
     box(ax, 0.245, 0.11, 0.33, 0.64, "Attached tmux client",
-        "The pane you selected, live.\nRead-only by default:\ntyping is ignored and\nwindow sizes never change.\n\ndesk --interactive lets you\ntype on a personal server.")
+        "The selected pane, live.\nType here on your own server.\n\nFor a shared workspace,\nrun kovan desk to show\nthe rail on its own.\nNo client attaches.")
     # Right side: sources
     box(ax, 0.66, 0.56, 0.30, 0.25, "Your tmux server",
         "Existing sessions and panes\n(agents, shells, logs).\nKOVAN reads them; it does\nnot move or rename them.")
@@ -108,7 +108,7 @@ def architecture():
     box(ax, 0.66, 0.08, 0.30, 0.17, "Journal",
         "Handoffs, receipts and history\non local disk; survive restarts.")
     arrow(ax, (0.655, 0.66), (0.585, 0.60), "", rad=0.0)
-    ax.text(0.62, 0.665, "attach", ha="center", fontsize=9.5, color=MUTED)
+    ax.text(0.626, 0.665, "attach", ha="center", fontsize=9.5, color=MUTED)
     arrow(ax, (0.655, 0.40), (0.215, 0.40), "state per pane", rad=0.0, label_xy=(0.44, 0.405))
     arrow(ax, (0.575, 0.18), (0.655, 0.16), "", rad=0.0)
     ax.text(0.41, 0.14, "CLI: kovan handoff · accept · history", ha="center", fontsize=9.5, color=MUTED)

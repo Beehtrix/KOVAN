@@ -48,7 +48,7 @@ Every tmux query has a hard 3-second deadline. A slow server makes the command f
 | --- | --- | --- |
 | *(none)* | Home outside tmux, sidebar inside tmux | — |
 | `home` | Workspace picker | `home --groups FILE --json` |
-| `desk` | Rail beside a read-only tmux client (`--interactive` to type, `--monitor` for a rail only) | — |
+| `desk` | Monitor without attaching. Use `--interactive` on personal servers for a live terminal | — |
 | `desk --machines` | Rail across configured machines | — |
 | `start`, `demo` | Create or resume a managed session | — |
 | `open`, `next` | Add a sidebar, focus the next pane needing attention | — |
@@ -92,7 +92,7 @@ kovan home
 kovan [-L NAME | -S SOCKET] home --groups FILE [--json]
 ```
 
-An interactive picker of sessions and panes with previews. Without a server option it scans the `default` and `kovan` servers and skips a server that is not running. Needs a terminal on stdin and stdout. Selecting a pane attaches directly when the terminal is narrower than 60 columns or the pane lives on the `kovan` or `kovan-demo` server. That direct attachment is read-write unless an activity feed manages the socket, in which case it is read-only. Otherwise Home opens a read-only [`desk`](#desk). Inside tmux the picker opens, but attaching is refused. <!-- src/mux/home.rs:43-101, 860-897 -->
+An interactive picker of local sessions and panes with previews. Home opens a monitor for shared servers at any width. The `kovan` and `kovan-demo` servers open directly for typing unless an activity feed manages their socket.
 
 `--groups FILE` is a TOML file of at most 256 KiB:
 
@@ -117,10 +117,10 @@ kovan [-L NAME | -S SOCKET] [-t SESSION] desk --interactive [--groups FILE]
 kovan -S SOCKET desk --groups FILE --monitor
 ```
 
-The option order is fixed as shown. Must run in a terminal outside tmux. Without a server option the source is the `default` server. The first active live pane (or else the first live pane) of the targeted session, or of the server's current session without `-t`, is opened. <!-- src/mux.rs:861-869, src/mux/home/desk.rs:63-242 -->
+Run outside tmux. The default source is the `default` server. With `-t`, the chosen session supplies the starting pane for interactive mode.
 
-- **Default: read-only.** If the source server already has an ordinary attached client (one without the `ignore-size`, `control-mode` or `suspended` flags), KOVAN starts a private tmux server whose window holds a rail on the left and a source client attached with `attach-session -E -r -f ignore-size` on the right. Typing in that client is ignored and it never resizes your windows. Selecting a row in the rail still switches what it shows. The terminal must be at least 60 columns wide. The rail takes a third of the width, from 21 to 38 columns, and is resized once when the outer window width changes. **F9** focuses the rail and **F10** the terminal.
-- **No ordinary client:** if nobody else is attached, KOVAN does not attach at all, because the first client would resize a detached session. It shows the grouped rail on its own instead (the same view as `--monitor`). **Enter** does nothing there. **q** quits.
+- **Default monitor.** No client attaches to the source. Search with **/** and exit with **q**. **Enter** never sends input.
+- **Interactive layout.** Allow at least 60 columns. **F9** focuses the rail and **F10** returns to the terminal.
 - **`--interactive`** attaches a normal read-write client, still with `ignore-size`. It is refused with `Managed desks are read-only. Use the authorized input client.` when an [activity feed](#activity-and-the-read-only-desk) manages the source socket. Use it only on a personal server.
 - **`--monitor`** needs `-S` and `--groups`, and always shows only the rail. It never attaches, needs no 60 columns and takes no desk lock.
 
@@ -136,7 +136,7 @@ Example: `kovan -L kovan -t studio desk --groups workspaces.toml`
 kovan desk --machines FILE [--mesh]
 ```
 
-One rail across the machines in a machines file (see [`machines`](#machines)). Only valid without `-L`, `-S`, `-t` and outside tmux, in a terminal of at least 60 columns. `--mesh` appends a read-only roster group (see [`roster`](#roster)). Choosing a row replaces the right pane with an interactive attachment to that pane. **F9**/**F10** switch sides. <!-- src/mux.rs:845-856, src/mux/machines/desk.rs:14-113 -->
+One rail across the hosts in a [machines file](#machines). Run outside tmux without `-L`, `-S` or `-t` in a terminal at least 60 columns wide. `--mesh` appends the read-only [roster](#roster). Each `[[machine]]` entry defaults to monitoring. Set `input = true` only for a personal endpoint where you intend to type. Managed endpoints always refuse interactive joins.
 
 Example: `kovan desk --machines machines.toml --mesh`
 
@@ -414,6 +414,7 @@ Queries every configured endpoint concurrently (each request has a 7-second dead
 | `program` | Optional, only with `ssh`. Absolute path ending in `/kovan`, characters `A-Z a-z 0-9 / . _ -`, no `.` or `..` component. |
 | `socket` | Optional local socket path. Absolute, no `;`, no control characters. Not combinable with `ssh` or `server`. |
 | `server` | Optional tmux server name, default `kovan`. |
+| `input` | Optional boolean. Defaults to `false`. Set to `true` for interactive attachment to this endpoint. |
 
 Unknown keys are rejected. Each route (ssh, socket, server) must be unique. SSH runs with `BatchMode=yes`, `ConnectTimeout=4` and keepalives. `KOVAN_SSH_CONFIG`, if set, must be an absolute path to a file and is passed as `ssh -F`. <!-- src/mux/machines.rs:22-91, 253-295 -->
 
@@ -558,7 +559,7 @@ KOVAN starts these verbs for itself. They check that they run in the expected co
 | `internal-machines FILE local\|mesh` | `desk --machines` | The machine rail. |
 | `machine-welcome` | `desk --machines` | Placeholder right pane. |
 | `machine-inventory` | `machines`, machine desk | Prints the inventory JSON of the selected server. |
-| `machine-join PIN` | machine desk | Rechecks the pin, then replaces itself with a tmux client attached to that pane. |
+| `machine-join PIN --interactive` | machine desk | Requires an explicit input request. Rechecks the pin, refuses managed sockets and attaches with `-E -f ignore-size`. |
 | `machine-receive PIN` | `transfer` | Reads a proposal from stdin and prints a receipt, or `refused` with exit 0. |
 | `machine-flow` | `flow --via` | Reads a JSON argument array from stdin and prints the flow reply. |
 
@@ -568,7 +569,7 @@ KOVAN stores its per-pane state as tmux user options. Wrappers may set `@kovan-a
 
 ## Activity and the read-only desk
 
-The single-server desk uses one lock per user runtime directory and tmux server. A live preview attaches read-only with `ignore-size`. With no ordinary sizing client, KOVAN lists terminals without attaching, so launching it never resizes detached sessions. Recheck dimensions if the last ordinary client leaves during a preview. Run `kovan -S PATH desk --groups FILE --monitor` for a rail that never attaches. Keep one managed preview per server. Machines configured for individual use still have their own interactive SSH path: `machine-join` and Home's direct attachment are read-only only when the activity feed manages that socket. <!-- src/mux/home/desk.rs:27-120, src/mux/home.rs:898-930, src/mux/machines.rs:414-432 -->
+The standard desk holds a single-instance lock per source server. Both `desk` and `desk --monitor` list panes without attaching. The activity feed can prevent an interactive attachment. Each `[[machine]]` entry defaults to monitoring. Set `input = true` only for a personal endpoint where you intend to type. Managed endpoints always refuse interactive joins.
 
 ### The activity feed
 
