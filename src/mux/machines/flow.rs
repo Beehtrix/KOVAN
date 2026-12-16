@@ -888,6 +888,40 @@ mod tests {
         job
     }
     #[test]
+    fn an_expired_acceptance_cannot_supply_a_result_without_a_start() {
+        let mut job = accepted();
+        job.tick(4 + LEASE);
+        assert_eq!(job.state, Uncertain);
+        let before = serde_json::to_value(&job).unwrap();
+        let error = job
+            .advance(
+                "result",
+                "reader",
+                "1",
+                &["ok", "Reviewed", "ref"],
+                5 + LEASE,
+            )
+            .unwrap_err();
+        assert_eq!(error.to_string(), "missing worker start");
+        assert_eq!(serde_json::to_value(&job).unwrap(), before);
+
+        let mut started = accepted();
+        started.advance("started", "reader", "1", &[], 5).unwrap();
+        started.tick(5 + LEASE);
+        assert_eq!(started.state, Uncertain);
+        started
+            .advance(
+                "result",
+                "reader",
+                "1",
+                &["ok", "Reviewed", "ref"],
+                6 + LEASE,
+            )
+            .unwrap();
+        assert_eq!(started.state, Result);
+    }
+
+    #[test]
     fn no_action_on_ambiguous_input() {
         let claude = "──────────────\n❯ \n──────────────\n? for shortcuts";
         assert!(empty_composer("claude", claude));
