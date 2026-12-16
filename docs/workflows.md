@@ -1,61 +1,212 @@
 [KOVAN](../README.md) / [Documentation](../README.md#documentation)
 
-# Run a review across different agents
+# Workflows
 
-The roles below are an example. KOVAN moves explicit task metadata. You choose the tools running in each pane, enter any prompts yourself and decide when the work is complete.
+Copy-paste recipes for running several agents with KOVAN 0.9: dispatch work, get it acknowledged, wait for a state, hand a task to another pane, review the result and restore after a restart.
 
-| Stage | Responsible party | Useful output |
+KOVAN records and routes **task metadata**. It never types a prompt into an agent, never starts a model and never decides that work is finished. You, or an integration you trust, do those steps.
+
+## Two ways to pass work
+
+| | Handoff | Flow |
 | --- | --- | --- |
-| `discover` | Researcher | Reproduction, constraints and open questions |
-| `build` | Implementer | Change, tests and known risks |
-| `verify` | Independent reviewer | A repeated check on the same change |
-| `decide` | Operator | Accept, ask for changes or stop |
+| Moves | A task title from one pane to another | A task to any enrolled, eligible worker |
+| Approval | You accept each handoff | The coordinator places work automatically, the worker acknowledges |
+| Progress | None, only the title | seen, accept, started, heartbeat, ask/answer, result, verify |
+| Best for | Ad hoc "please check this" between two panes | A queue of similar jobs and an audit trail |
+| Commands | `task`, `handoff`, `accept`, `cancel`, `history`, `restore` | `kovan flow PROJECT …` |
+| Reference | [CLI](cli.md#handoff-journal) | [Flow](flow.md) |
 
-## Identify the right panes
+## Set up once
 
-In a new terminal run `kovan start studio`. Create another shell window with **Ctrl-b c**. In a separate regular shell use the same socket and session throughout the exercise.
+Start a workspace and open a few agent windows:
+
+```sh
+kovan start studio      # in a regular terminal; Ctrl-b c for more windows
+```
+
+Run the recipes below from a **second terminal**, so you never type into an agent by mistake. A small shell helper keeps the server and session fixed:
 
 ```sh
 studio() { kovan -L kovan -t studio "$@"; }
+flow()   { kovan -L kovan flow studio "$@"; }
 studio list
 studio board --print
 ```
 
-Replace `%2` and `%5` below with the actual, distinct pane IDs in the list. Both must be live and outside copy mode. The destination must have no task title. A board card may show a fallback name even when its task field is empty.
+Replace `%1`, `%2`, `%3` in the examples with real IDs from `studio list`. Pane IDs belong to one server and change after a restart, so list again whenever in doubt.
 
-## Propose the review
+## Dispatch
 
-```sh
-studio task %2 "Verify checkout rounding"
-studio lane %2 review
-studio handoff %2 %5 --note "Compare the cart and receipt totals" --stage verify --json
-studio inbox
-```
+### Enroll workers
 
-Copy the returned ID. The source keeps its task, and the destination is unchanged until acceptance. The note is visible in history. Keep private data out of notes and command arguments.
+A worker is a named pane with one skill. Enroll each agent pane once:
 
 ```sh
-studio history ID
-studio accept ID
-studio board --print
+flow enroll reader review %2
+flow enroll builder build %3
+flow status                 # JSON: workers, eligibility, jobs
 ```
 
-Replace `ID` with the value you received. To decline a pending request, use `studio cancel ID` instead of accepting. After acceptance, select the destination, supply the relevant input and review its output. Acceptance does not send a message or certify completion.
+A worker receives work only while all of these hold: it is enabled, it has the requested skill, it is not the task's origin, its pane has no task title and no other active Flow task, and its screen shows a recognized **empty Claude or Codex prompt**. A shell, a demo pane, a draft in the composer or copy mode does not qualify. When an [activity feed](cli.md#activity-and-the-read-only-desk) is configured, the feed must also be fresh and report zero background jobs for that window. KOVAN checks the pane again before assignment, acceptance and start.
 
-## Wait for a decision
+### Submit a task
 
 ```sh
-studio wait %5 --until blocked,done --timeout-ms 30000 --json
+flow submit docs1 author review "Check the install guide"
 ```
 
-A blocked result means the operator should inspect the pane. Done is a signal to review the evidence. An ordinary shell may report unknown and time out. To exercise explicit reporting with a real integration, run `kovan report codex working` from its own pane. Refresh the signal within 30 seconds or clear it with `kovan report clear`. Never report a state on behalf of a pane you have not inspected.
+`docs1` is your request ID, `author` is the origin name and `review` the required skill. If no worker qualifies, the task stays **waiting**. Nothing schedules it until you ask:
 
-## Reconnect or recover
+```sh
+flow tick                   # place waiting work once
+flow watch author 600       # keep placing and print new alerts for 10 minutes
+```
 
-If the original session is still running, `kovan start studio` reconnects. If the server exited, inspect `kovan history ID`, create a fresh session, identify an empty pane and use `studio restore ID %7` with that new ID. The new record links to the old one. KOVAN restores the task title only. Reopen the project and resume your provider separately.
+Re-running the same `submit` with the same ID and arguments is safe and returns the recorded task. The same ID with different content is refused.
 
-## Review and share the result
+## Acknowledge
 
-Run `kovan review` from the project directory, or `kovan review --staged` for staged changes. Use `kovan review --prs --repo OWNER/REPO` for the optional GitHub view. After review, use `studio lane %5 done` or `studio lane %5 auto`. Lanes do not change the agent's actual state.
+The worker side records each real event, in order. Use the attempt number from `flow show ID` (it starts at 1).
 
-For a read-only summary of several machines, [export a snapshot](cli.md#offline-snapshots) on each host. For live access use `kovan remote --print build-box studio` to inspect the proposed SSH command, then `kovan remote build-box studio` to run it. The remote host needs a working KOVAN installation.
+```sh
+flow mail reader                       # unread events for reader
+flow seen docs1 reader 1               # the offer was read
+flow accept docs1 reader 1             # or: flow decline docs1 reader 1
+flow started docs1 reader 1            # work actually began
+flow read docs1 reader 3               # mark reader's events up to seq 3 as read
+```
+
+Acceptance and start are assertions by the caller. Recording an offer does not start a model. Then give the agent its instructions yourself, in its pane.
+
+## Track and answer
+
+```sh
+flow heartbeat docs1 reader 1                      # at least every 5 minutes while running
+flow ask docs1 reader 1 "Which platform?"          # worker asks; task waits for input
+flow answer docs1 author 1 "Linux desktop"         # origin answers; task runs again
+flow desk                                          # live read-only view, Tab / Enter / Esc / q
+flow show docs1                                    # full thread as JSON
+```
+
+After five minutes without a heartbeat in accepted or running, the next `tick` or `watch` emits one **stalled** event. Nothing is retried automatically.
+
+| Need | Command |
+| --- | --- |
+| Stop new placements for a worker | `flow pause reader` · later `flow resume reader` |
+| Cancel work that has not started | `flow cancel docs1 author 1` |
+| Stop running work | Origin: `flow cancel docs1 author 1`, then worker: `flow stopped docs1 reader 1` |
+| Mute alerts at night (UTC) | `flow quiet author 22 7` · clear with `flow quiet author 0 0` |
+| Jump to a worker's pane | `flow jump reader` |
+
+## Wait for a state
+
+`kovan wait` blocks until a pane reaches one of the requested states, or the deadline passes. It never changes focus.
+
+```sh
+studio wait %2 --until blocked,done --timeout-ms 600000 --json
+case $? in
+  0)   echo "matched: open the pane and look" ;;
+  124) echo "timed out: check the pane and the target" ;;
+  *)   echo "error: list again before retrying" ;;
+esac
+```
+
+Valid states are `working`, `blocked`, `idle`, `done`, `down` and `unknown`. The default budget is 30 seconds. An ordinary shell reads `unknown`, so waiting on it for `idle` usually times out. Only ask for `unknown` explicitly, and never treat that match as permission to dispatch. For the whole session at once, read the inbox instead:
+
+```sh
+studio inbox                 # blocked, done and pending handoffs
+kovan -L kovan inbox --all --json
+kovan -L kovan inbox --all --stale   # only handoffs pending four hours or more
+```
+
+An integration running inside its own pane can make its state explicit. Reports expire after 30 seconds:
+
+```sh
+kovan report codex working   # run inside that pane
+kovan report clear
+```
+
+## Hand off a task
+
+```sh
+studio task %1 "Verify checkout rounding"
+studio lane %1 review
+studio handoff %1 %2 --note "Compare cart and receipt totals" --stage verify --json
+studio inbox                 # PENDING row with the handoff ID
+```
+
+The source keeps its task. The destination is unchanged until you accept. Stages are `discover`, `build` (default), `verify` and `decide`. The source needs a task title and the destination must have none.
+
+```sh
+studio history ID            # check what you are about to accept
+studio accept ID             # writes the title on %2
+# or
+studio cancel ID             # decline; no pane changes
+```
+
+Acceptance writes only the title. Select the destination pane and give the agent its instructions yourself.
+
+A request still pending after four hours shows its age and `review overdue` in the inbox (`needs_review` in JSON). List them with `kovan inbox --all --stale`, then accept or cancel each one yourself. KOVAN never closes an old request on its own.
+
+## Review
+
+Look at the change itself:
+
+```sh
+kovan review                         # tracked working-tree diff in the review viewer
+kovan review --staged                # staged changes
+kovan review --prs --repo OWNER/REPO # open pull requests through the GitHub CLI
+kovan review --pr 42 --repo OWNER/REPO
+```
+
+Record the outcome. For Flow, the worker reports and a **third** name verifies:
+
+```sh
+flow result docs1 reader 1 ok "Install check passed" "checks/install.log"
+flow verify docs1 reviewer 1
+```
+
+Use `failed` or `partial` instead of `ok` when that is the truth. The evidence field is a text reference. Flow never opens it or runs it. Neither the worker nor the origin can verify their own task.
+
+For handoffs, move the card when you are satisfied:
+
+```sh
+studio lane %2 done          # or: studio lane %2 auto
+studio task --clear %2       # free the pane for the next task
+```
+
+Lanes are your planning view. They do not change the agent's state.
+
+## Restore and recover
+
+### After a restart
+
+Handoff history and the Flow ledger live in your user state directory, independent of tmux.
+
+```sh
+kovan history                # every recorded handoff, even with no server running
+kovan start studio           # recreate the session
+studio list                  # find an empty pane, say %7
+studio restore ID %7         # new linked record; copies the saved title only
+```
+
+A restored pane never inherits another agent's conversation. Reopen the project and resume your agent separately.
+
+### Failed or lost work in Flow
+
+| Situation | Do this |
+| --- | --- |
+| A command's reply was lost | `flow show ID`, then replay the identical command. Conflicting content is refused |
+| Declined, cancelled, or verified as failed or partial | `flow retry docs1 author 1 docs1b` creates a linked attempt 2 |
+| A worker's pane was replaced | Cancel or resolve its work, then `flow enroll` the new pane |
+| An interrupted handoff | Follow [Interrupted handoff](troubleshooting.md#interrupted-handoff) |
+
+## Across machines
+
+- Combine saved inbox snapshots offline: [`kovan fleet`](cli.md#fleet).
+- One rail across SSH hosts and proposals between them: [Machine desk](machines.md).
+- Drive one Flow coordinator from another desktop: `kovan flow --via machines.toml NAME studio status` ([details](flow.md#one-coordinator-from-another-desktop)).
+- Start or resume KOVAN on a remote host: `kovan remote --print build-box studio` shows the SSH command, `kovan remote build-box studio` runs it.
+
+See also: [The desk](desk.md) · [Keyboard reference](keyboard.md) · [Troubleshooting](troubleshooting.md)

@@ -14,6 +14,7 @@ main{max-width:1190px;margin:auto;padding:42px 28px}
 header,nav,.name,.foot{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 header,.name,.foot{justify-content:space-between}
 header{font:600 13px monospace;color:var(--muted)}
+header a{color:var(--muted)}
 header b{color:var(--gold);letter-spacing:.15em}
 h1{font-size:clamp(32px,5vw,56px);letter-spacing:-.05em;line-height:1.08;margin:42px 0 12px}
 p{color:var(--muted);margin:8px 0;max-width:82ch}
@@ -39,6 +40,11 @@ tbody tr:hover{background:var(--paper)}
 label{display:flex;gap:10px;align-items:baseline;cursor:pointer}
 input{accent-color:var(--gold);flex-shrink:0;margin:0}
 td{color:var(--muted)}
+td[data-note]::after{content:attr(data-note);display:block;font-size:12px;font-weight:400;margin-top:3px;line-height:1.25;color:var(--muted);overflow-wrap:anywhere}
+details{border:1px solid var(--line);padding:12px 15px;border-radius:10px;margin:15px 0}
+summary{cursor:pointer;color:var(--gold);font-weight:600}
+details p{font-size:14px}
+details a{color:var(--gold)}
 .y{color:var(--green);font-weight:650}
 small{color:var(--muted);display:block;font-weight:400}
 .foot{margin-top:30px;color:var(--muted);font-size:14px}
@@ -55,12 +61,31 @@ small{color:var(--muted);display:block;font-weight:400}
  td::before{display:block;content:attr(data-product);color:var(--muted);font-size:12px;font-weight:400}
 }
 @media(max-width:510px){.name{align-items:flex-start;flex-direction:column}.track{margin-top:9px}}
+#scope{margin:22px 0 8px;border-bottom:1px solid var(--line);gap:20px}
+#scope button{border:none;border-bottom:3px solid transparent;border-radius:0;background:none;padding:9px 0}
+#scope [aria-pressed=true]{border-bottom-color:var(--gold)}
+#context{font-size:14px}
+#cards .card:first-of-type{border-color:var(--gold)}
+.gap{font-size:13px;line-height:1.4;color:var(--muted);margin-top:10px}
+#remaining{background:var(--paper);padding:16px 20px;margin:20px 0;border-left:3px solid var(--gold)}
+#remaining p{font-size:15px}
+#remaining a{color:var(--gold)}
+[hidden]{display:none!important}
+@media(max-width:520px){#scope{gap:12px}#scope button{font-size:14px}#cards .card{min-width:0}.name,.gap{overflow-wrap:anywhere}}
+.track>div,.bar{transition:width .34s ease-out}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}
 </style>
 </head>
 <body><main>
-<header><b>KOVAN / FIELD GUIDE</b><span>14 DEC 2026 · OFFLINE</span></header>
+<header><b>KOVAN / FIELD GUIDE</b><span>15 DEC 2026 · OFFLINE</span></header>
 <h1>Which tools fit your work?</h1>
-<p>Choose the checks you care about. Each selected check with supporting evidence earns one point.</p>
+<p>Choose your priorities. Each documented feature earns one point across supported clients and optional configurations.</p>
+<nav id="scope" aria-label="Comparison scope">
+<button data-scope="desktop" aria-pressed="true">Desktop · 19 checks</button>
+<button data-scope="full" aria-pressed="false">All platforms · 20</button>
+<button data-scope="archive" aria-pressed="false">Dec 14 archive</button>
+</nav>
+<p id="context"></p>
 <nav aria-label="Check presets">
 <button data-preset="all" aria-pressed="true">All checks</button>
 <button data-preset="desk" aria-pressed="false">Terminal focus</button>
@@ -69,33 +94,52 @@ small{color:var(--muted);display:block;font-weight:400}
 <button data-preset="none" aria-pressed="false">Clear</button>
 </nav>
 <section id="cards" aria-label="Coverage"></section>
+<aside id="remaining"><b id="gap-title"></b><p id="gap-description"></p></aside>
+<details id="launch">
+<summary>Can one action start an agent with a task? · Extra check outside the score</summary>
+<p>KOVAN 0.9 starts a workspace. Running the agent and giving it the task are separate steps. tmux can start a program with arguments. Herdr expects a prepared shell pane.</p>
+<p>Orca can launch a worker for an existing task. cmux TUI can start an agent with a folder, split and arguments. T3 Code can start a thread with a project and message.</p>
+<a href="competition.md#can-i-start-an-agent-with-a-task">Compare the six launch paths and prerequisites</a>
+</details>
 <p id="summary" role="status"></p>
 <p>Yes = evidence found. A dash means this check was not established in the selected sources. Coverage is independent of quality or speed. cmux includes desktop and TUI features.</p>
-<noscript>Open comparison.md for the full matrix without JavaScript.</noscript>
+<noscript>Open competition.md for the desktop table or comparison-archive.md for the archive.</noscript>
 <table aria-label="Selectable feature checks"><thead><tr id="head"><th scope="col">Check</th></tr></thead><tbody id="body"></tbody></table>
 <div class="foot"><span>Local file · no telemetry · selections reset on reload</span>
-<a href="comparison.md">Sources and scoring</a><a href="index.html">Try the KOVAN tour</a></div>
+<a href="competition.md">Desktop evidence</a><a href="competition.md#two-computer-trial">Two-computer trial</a><a href="comparison-archive.md">Archive and scoring</a><a href="index.html">Try the KOVAN tour</a></div>
 </main>
 <script id="rubric" type="application/json">{"names":["KOVAN 0.7","tmux","Herdr","Orca","cmux","T3 Code"],"checks":[["Terminal","Split an interactive terminal","Keep a persistent navigator visible while typing"],["Activity","Distinguish working from ready","Show that a person needs to answer or approve"],["Attention","Signal completion or a notification","Filter, acknowledge or focus outstanding items"],["Organization","Associate named work with a pane or agent","Organize work manually into groups or projects"],["Handoff","Explicitly pass a task between agents or their panes","Retain useful task context after the process exits"],["Review","Inspect local code changes","Review or create a pull request"],["Automation","Read structured status from a CLI or API","Wait for a named state with an explicit timeout"],["Remote","Attach to work on a remote host","Manage multiple connected machines together"],["Continuity","Return to retained work after disconnecting","Recover stored work after a server restart"],["Interfaces","Use a web UI or integrated browser companion","Interact with an agent through a mobile client"]],"evidence":[["AB","AB","AB","AB","AB","AB","AB","A","AB","A"],["A","-","-","AB","-","-","A","A","A","-"],["AB","AB","AB","AB","AB","-","AB","AB","AB","B"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","AB"],["AB","AB","AB","AB","B","A","AB","AB","AB","AB"],["AB","AB","AB","AB","AB","AB","A","AB","AB","AB"]]}</script>
+<script id="full" type="application/json">{"names":["KOVAN 0.9","tmux","Herdr","Orca","cmux","T3 Code"],"evidence":[["AB","AB","AB","AB","AB","AB","AB","AB","AB","A"],["AB","-","AB","AB","-","-","A","A","A","-"],["AB","AB","AB","AB","AB","-","AB","AB","AB","B"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","AB"],["AB","AB","AB","AB","AB","A","AB","AB","AB","AB"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","AB"]]}</script>
+<script id="desktop" type="application/json">{"names":["KOVAN 0.9","tmux","Herdr","Orca","cmux","T3 Code"],"evidence":[["AB","AB","AB","AB","AB","AB","AB","AB","AB","A"],["AB","-","AB","AB","-","-","A","A","A","-"],["AB","AB","AB","AB","AB","-","AB","AB","AB","-"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","A"],["AB","AB","AB","AB","AB","A","AB","AB","AB","A"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","A"]]}</script>
 <script>
 'use strict';
-const {names,checks,evidence}=JSON.parse(document.querySelector('#rubric').textContent);
+const archive=JSON.parse(document.querySelector('#rubric').textContent);
+const desktop=JSON.parse(document.querySelector('#desktop').textContent);
+const {checks}=archive;
+const full=JSON.parse(document.querySelector("#full").textContent);
+const modes={archive,desktop,full};
+let scope='desktop';
 const el=(tag,parent,text='')=>{
   const node=document.createElement(tag);
   node.textContent=text;
   parent.append(node);
   return node;
 };
-const cards=names.map(name=>{
-  el('th',document.querySelector('#head'),name).scope='col';
+const cards=archive.names.map(name=>{
+  const heading=el('th',document.querySelector('#head'),name);
+  heading.scope='col';
   const card=el('div',document.querySelector('#cards'));
   card.className='card';
-  const label=el('div',card,name);
+  const label=el('div',card);
   label.className='name';
+  const title=el('b',label,name);
   const score=el('span',label);
   const track=el('div',card);
   track.className='track';
-  return {score,bar:el('div',track)};
+  const bar=el('div',track);
+  const gap=el('div',card);
+  gap.className='gap';
+  return {heading,title,score,bar,gap};
 });
 const rows=[];
 checks.forEach(([category,a,b],group)=>{
@@ -110,34 +154,72 @@ checks.forEach(([category,a,b],group)=>{
     const code=index?'B':'A';
     el('small',detail,category+' · '+code);
     el('span',detail,title);
-    const values=names.map((name,n)=>{
-      const yes=evidence[n][group].includes(code);
-      const cell=el('td',row,yes?'Yes':'—');
-      cell.dataset.product=name;
-      if(yes)cell.className='y';
-      return Number(yes);
-    });
-    rows.push({group,row,box,values});
+    const cells=cards.map(()=>el('td',row));
+    rows.push({group,row,box,code,cells,title});
     box.addEventListener('change',()=>render('custom'));
   });
 });
 const presets={all:checks.map((_,i)=>i),desk:[0,1,2,6],team:[1,2,3,4,5],remote:[7,8,9],none:[]};
 const buttons=document.querySelectorAll('[data-preset]');
+const conditions={
+  '0B': ['Personal server, --interactive','Mouse mode'],
+  '5B': ['Read-only via configured gh'],
+  '7A': ['Linux SSH trial'],
+  '7B': ['2 Linux hosts, 3 endpoints'],
+  '9A': ['Linux, optional GTK + WebKit']
+};
+const tabs=document.querySelectorAll('[data-scope]');
 function render(key){
-  const filtered=rows.filter(r=>r.box.checked);
+  const filtered=rows.filter(r=>!r.row.hidden && r.box.checked);
   rows.forEach(r=>r.row.classList.toggle('selected',r.box.checked));
+  const covered=(r,n)=>modes[scope].evidence[n][r.group].includes(r.code);
   cards.forEach((card,n)=>{
-    const total=filtered.reduce((sum,r)=>sum+r.values[n],0);
+    const gaps=filtered.filter(r=>!covered(r,n));
+    const total=filtered.length-gaps.length;
     card.score.textContent=filtered.length?total+' / '+filtered.length:'—';
     card.bar.style.width=(filtered.length?total/filtered.length*100:0)+'%';
+    card.gap.textContent=!filtered.length?'Select checks below':!gaps.length?'All selected checks covered':
+      gaps.length===1?'Open · '+gaps[0].title:gaps.length+' checks without evidence';
   });
-  document.querySelector('#summary').textContent=filtered.length+' of '+rows.length+' checks selected';
+  const next=filtered.filter(r=>!covered(r,0));
+  document.querySelector('#remaining').hidden=!filtered.length;
+  const allDesktop=scope==='desktop' && filtered.length===19;
+  document.querySelector('#gap-title').textContent=allDesktop?'KOVAN · setup matters':next.length?'KOVAN · evidence still needed':'KOVAN · selected checks covered';
+  document.querySelector('#gap-description').textContent=allDesktop?
+    'Browser access needs Linux with optional GTK and WebKit. Read-only PR inspection needs configured gh. Two Linux computers passed the endpoint recovery trial with SSH available.':next.length?next.map(r=>r.title).join(' · ')+'.':
+    'Compare task times, missed alerts and recovery under the same conditions before choosing a tool.';
+  document.querySelector('#summary').textContent=filtered.length+' of '+rows.filter(r=>!r.row.hidden).length+' checks selected';
   buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.preset===key)));
 }
 function selectChecks(key){
-  rows.forEach(r=>r.box.checked=presets[key].includes(r.group));
+  rows.forEach(r=>r.box.checked=!r.row.hidden && presets[key].includes(r.group));
   render(key);
 }
+function setScope(key){
+  scope=key;
+  const {names,evidence}=modes[key];
+  document.querySelector('#launch').hidden=key!=='desktop';
+  tabs.forEach(t=>t.setAttribute('aria-pressed',String(t.dataset.scope===key)));
+  document.querySelector('#context').textContent=scope==='desktop'?
+    'KOVAN 0.9, Orca and T3 Code tie on documented desktop coverage. One clean macOS run reproduced 15 of 19 KOVAN checks. No head-to-head benchmark was run.':
+    scope==='full'?'15 December · All 20 checks include mobile. KOVAN has no first-party mobile client.':
+    '14 December · Original scores and versions, including mobile interaction.';
+  cards.forEach((c,i)=>{c.heading.textContent=names[i];c.title.textContent=names[i]});
+  rows.forEach(r=>{
+    r.row.hidden=key==='desktop' && r.group===9 && r.code==='B';
+    r.cells.forEach((cell,n)=>{
+      const yes=evidence[n][r.group].includes(r.code);
+      cell.dataset.product=names[n];
+      const note=key!=='archive' && conditions[r.group+r.code]?.[n];
+      if(note)cell.dataset.note=note;
+      else cell.removeAttribute('data-note');
+      cell.textContent=yes?'Yes':'—';
+      cell.classList.toggle('y',yes);
+    });
+  });
+  selectChecks('all');
+}
 buttons.forEach(b=>b.addEventListener('click',()=>selectChecks(b.dataset.preset)));
-selectChecks('all');
+tabs.forEach(b=>b.addEventListener('click',()=>setScope(b.dataset.scope)));
+setScope('desktop');
 </script></body></html>

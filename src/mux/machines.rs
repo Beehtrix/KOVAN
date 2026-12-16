@@ -1,6 +1,7 @@
 //! Explicit endpoints only. All inventory and handoff traffic is bounded JSON.
 //! Interactive terminals always own a separate PTY.
 mod desk;
+mod flow;
 mod roster;
 use super::{inbox::clean, journal, lifecycle, parse_inventory, session_name, Mux};
 use serde::{Deserialize, Serialize};
@@ -31,9 +32,13 @@ struct Machine {
     #[serde(default)]
     ssh: Option<String>,
     #[serde(default)]
+    program: Option<String>,
+    #[serde(default)]
     socket: Option<String>,
     #[serde(default)]
     server: Option<String>,
+    #[serde(default)]
+    input: bool,
 }
 
 fn load(file: &str) -> io::Result<Vec<Machine>> {
@@ -62,6 +67,15 @@ fn validate(hosts: &[Machine]) -> io::Result<()> {
             || m.ssh
                 .as_ref()
                 .is_some_and(|host| !crate::extras::host_name(host))
+            || m.program.as_deref().is_some_and(|p| {
+                m.ssh.is_none()
+                    || !p.starts_with('/')
+                    || !p.ends_with("/kovan")
+                    || p.split('/').any(|s| s == ".." || s == ".")
+                    || !p
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+            })
             || m.socket.as_ref().is_some_and(|p| {
                 m.ssh.is_some()
                     || m.server.is_some()
@@ -134,6 +148,12 @@ struct Row {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     target: String,
     available: bool,
+    #[serde(skip)]
+    source: String,
+    #[serde(skip)]
+    safe_idle: bool,
+    #[serde(skip)]
+    window: String,
 }
 #[derive(Serialize, Deserialize)]
 struct Inventory {
@@ -142,12 +162,17 @@ struct Inventory {
 }
 
 fn inventory(mux: &Mux) -> io::Result<Inventory> {
+    scan_inventory(mux, None)
+}
+
+fn scan_inventory(mux: &Mux, selected: Option<&[&Pin]>) -> io::Result<Inventory> {
     let format = format!(
         "#{{pid}} #{{start_time}} #{{s/[\x01-\x1f\x7f]/ /:session_name}}\x1f{}",
         super::PANE_FORMAT
     );
     let raw = mux.query(&["-N", "list-panes", "-a", "-F", &format])?;
     let mut panes = vec![];
+    let feed = super::home::activity::Feed::load();
     let bad = || io::Error::other("invalid pane inventory");
     let now = lifecycle::now();
     for line in raw.lines() {
@@ -168,13 +193,31 @@ fn inventory(mux: &Mux) -> io::Result<Inventory> {
             pane: e.id[1..].parse().map_err(|_| bad())?,
             pid: e.pid,
         };
-        let p = mux.classify_entry(&e, now, Duration::from_secs(2));
+        if selected.is_some_and(|pins| !pins.contains(&&pin)) {
+            continue;
+        }
+        let p = mux.classify_entry(&e, now, Duration::from_secs(2), &feed);
         let state = if p.agent.is_none() && p.state == "unknown" {
             "shell".to_owned()
         } else {
             p.state
         };
+        // Dispatch requires an independently observed empty composer.
+        // A report or title may update the UI, but cannot establish availability.
+        let safe_idle = selected.is_some()
+            && state == "idle"
+            && p.activity.permits_idle()
+            && !e.sample
+            && !e.in_mode
+            && p.task.is_empty()
+            && p.agent.as_deref().is_some_and(|kind| {
+                mux.query(&["capture-pane", "-p", "-J", "-t", &pin.dest()])
+                    .is_ok_and(|screen| flow::empty_composer(kind, &screen))
+            });
         panes.push(Row {
+            source: p.activity.state_source.to_owned(),
+            safe_idle,
+            window: e.window_name.to_owned(),
             session,
             name: clean(&p.name),
             state,
@@ -234,7 +277,7 @@ impl Machine {
                 "ServerAliveCountMax=2",
                 "--",
                 host,
-                "kovan",
+                self.program.as_deref().unwrap_or("kovan"),
             ]);
             c
         } else {
@@ -249,6 +292,14 @@ impl Machine {
         cmd.arg(verb);
         if let Some(p) = pin {
             cmd.arg(p.encode());
+        }
+        if verb == "machine-join" {
+            if !self.input || !tty || pin.is_none() {
+                return Err(io::Error::other(
+                    "monitor only: explicit input required for this machine",
+                ));
+            }
+            cmd.arg("--interactive");
         }
         Ok(cmd)
     }
@@ -345,8 +396,20 @@ fn list(file: &str, json: bool) -> io::Result<()> {
 }
 pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
     match (op, args) {
+        ("flow", args) => flow::run(mux, args),
+        ("machine-flow", []) => flow::receive(mux),
+        ("machines", ["--help" | "-h"]) => {
+            println!(
+                "kovan machines FILE [--json]   Show configured endpoints and pane identities"
+            );
+            Ok(())
+        }
         ("machines", [file]) => list(file, false),
         ("machines", [file, "--json"]) => list(file, true),
+        ("roster", ["--local"]) => roster::list_with_local(mux, false),
+        ("roster", ["--local", "--json"] | ["--json", "--local"]) => {
+            roster::list_with_local(mux, true)
+        }
         ("roster", []) => roster::list(false),
         ("roster", ["--json"]) => roster::list(true),
         ("desk", [file]) => desk::open(file, false),
@@ -358,12 +421,26 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
             Ok(())
         }
 
-        ("machine-join", [encoded]) => {
+        ("machine-join", [_]) => Err(io::Error::other("explicit input required for machine-join")),
+        ("machine-join", [encoded, "--interactive"]) => {
             let p = Pin::parse(encoded)?;
             check_target(mux, &p)?;
+            let socket =
+                mux.query(&["display-message", "-p", "-t", &p.dest(), "#{socket_path}"])?;
+            if super::home::desk::managed(&socket) {
+                return Err(io::Error::other("managed machine is monitor only"));
+            }
             Err(Command::new(crate::core_path())
                 .args(&mux.socket)
-                .args(["-N", "attach-session", "-E", "-t", &p.dest()])
+                .args([
+                    "-N",
+                    "attach-session",
+                    "-E",
+                    "-f",
+                    "ignore-size",
+                    "-t",
+                    &p.dest(),
+                ])
                 .env_remove("TMUX")
                 .env_remove("TMUX_PANE")
                 .exec())
@@ -572,11 +649,13 @@ mod tests {
     use super::*;
     #[test]
     fn endpoints_and_pins_are_explicit() {
-        let host = Machine {
+        let mut host = Machine {
             name: "east".into(),
             ssh: Some("build-box".into()),
+            program: None,
             socket: None,
             server: None,
+            input: false,
         };
         assert!(validate(std::slice::from_ref(&host)).is_ok());
         assert!(validate(&[host.clone(), host.clone()]).is_err());
@@ -589,6 +668,14 @@ mod tests {
         ] {
             assert!(Pin::parse(raw).is_err());
         }
+        assert!(host
+            .command(
+                "machine-join",
+                Some(&Pin::parse("2.3.4.5.6.7").unwrap()),
+                true
+            )
+            .is_err());
+        host.input = true;
         let cmd = host
             .command(
                 "machine-join",
@@ -607,7 +694,8 @@ mod tests {
             "-L",
             "kovan",
             "machine-join",
-            "2.3.4.5.6.7"
+            "2.3.4.5.6.7",
+            "--interactive"
         ]));
     }
 }

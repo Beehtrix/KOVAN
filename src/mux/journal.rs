@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub(super) struct Pending {
     pub id: String,
     pub session: String,
@@ -48,7 +48,7 @@ impl State {
         }
     }
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Record {
     #[serde(flatten)]
     item: Pending,
@@ -62,7 +62,7 @@ struct Record {
     transfer: Option<super::machines::Proposal>,
 }
 
-fn directory() -> io::Result<PathBuf> {
+pub(super) fn directory() -> io::Result<PathBuf> {
     let root = env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -175,7 +175,13 @@ fn scope(mux: &Mux) -> io::Result<Scope> {
     })
 }
 
-pub(super) fn pending(mux: &Mux, all: bool) -> io::Result<Vec<(String, Pending, String)>> {
+pub(super) struct OpenHandoff {
+    pub sid: String,
+    pub item: Pending,
+    pub stage: String,
+    pub created: u64,
+}
+pub(super) fn pending(mux: &Mux, all: bool) -> io::Result<Vec<OpenHandoff>> {
     let rows = read(&directory()?)?;
     if rows.is_empty() {
         return Ok(vec![]);
@@ -193,7 +199,12 @@ pub(super) fn pending(mux: &Mux, all: bool) -> io::Result<Vec<(String, Pending, 
                 r.item.from = format!("{}/{}", t.origin, r.item.from);
                 r.item.to = format!("{}/{}", t.destination, r.item.to);
             }
-            (r.target.session_id, r.item, r.stage)
+            OpenHandoff {
+                sid: r.target.session_id,
+                item: r.item,
+                stage: r.stage,
+                created: r.created,
+            }
         })
         .collect())
 }
@@ -270,15 +281,45 @@ fn show(rows: &[Record], json: bool, single: bool) -> io::Result<()> {
     Ok(())
 }
 
+pub(super) fn lock_state(dir: &Path) -> io::Result<File> {
+    use std::time::{Duration, Instant};
+    let file = File::open(dir)?;
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::Error(e)) => return Err(e),
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "state lock timed out after 1s; retry the command",
+                ))
+            }
+        }
+    }
+}
+
 fn locked(dir: &Path) -> io::Result<(File, Vec<Record>)> {
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     if !fs::symlink_metadata(dir)?.is_dir() {
         return Err(io::Error::other("invalid handoff directory"));
     }
-    let lock = File::open(dir)?;
-    lock.lock()?;
+    let lock = lock_state(dir)?;
     let rows = read(dir)?;
     Ok((lock, rows))
+}
+
+fn unchanged(dir: &Path, snapshot: &[Record]) -> io::Result<File> {
+    let (lock, current) = locked(dir)?;
+    if current != snapshot {
+        return Err(io::Error::other(
+            "handoff journal changed; retry the command",
+        ));
+    }
+    Ok(lock)
 }
 
 pub(super) fn propose(
@@ -289,7 +330,7 @@ pub(super) fn propose(
     check: impl Fn() -> io::Result<()>,
 ) -> io::Result<super::machines::Receipt> {
     let dir = directory()?;
-    let (lock, mut rows) = locked(&dir)?;
+    let mut rows = read(&dir)?;
     let receipt = |r: &Record| -> io::Result<super::machines::Receipt> {
         Ok(super::machines::Receipt {
             request: p.request.clone(),
@@ -346,8 +387,9 @@ pub(super) fn propose(
         transfer: Some(p.clone()),
     };
     let result = receipt(&row)?;
-    rows.push(row);
     check()?;
+    let lock = unchanged(&dir, &rows)?;
+    rows.push(row);
     save(&dir, &lock, &rows)?;
     Ok(result)
 }
@@ -377,7 +419,9 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
         }
         return show(&rows, json, false);
     }
-    let (lock, mut rows) = locked(&dir)?;
+    let (lock, snapshot) = locked(&dir)?;
+    drop(lock);
+    let mut rows = snapshot.clone();
     let now = lifecycle::now();
     let id = format!("h{}{:06}", now, rows.len() + 1);
     let index = match (action, args) {
@@ -481,7 +525,27 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
             ))
         }
     };
-    if matches!(action, "accept" | "restore") {
+    if matches!(action, "accept" | "restore" | "cancel") {
+        // Serialize only competing operations on this particular handoff.
+        // A crashed process releases its claim, so Assigning remains recoverable.
+        let claim = dir.join(format!(".claim-{}", rows[index].item.id));
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&claim)?;
+        if !fs::symlink_metadata(&claim)?.is_dir() {
+            return Err(io::Error::other("invalid handoff claim"));
+        }
+        let claim = File::open(claim)?;
+        claim
+            .try_lock()
+            .map_err(|_| io::Error::other("handoff in progress"))?;
+        if action == "cancel" {
+            let lock = unchanged(&dir, &snapshot)?;
+            save(&dir, &lock, &rows)?;
+            drop(lock);
+            return show(&rows[index..=index], json, true);
+        }
         let s = scope(mux)?;
         let r = &rows[index];
         let (actual, title) = pane(mux, &s, &r.item.to)?;
@@ -493,9 +557,11 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
         }
         // tmux and a file cannot share a transaction. Persist intent first, so
         // a crash can be reconciled by accepting the same record again.
+        let lock = unchanged(&dir, &snapshot)?;
         if !recovered {
             rows[index].state = State::Assigning;
             save(&dir, &lock, &rows)?;
+            drop(lock);
             let r = &rows[index];
             apply(mux, &s, &r.item.to, &r.target, &r.item.task).map_err(|e| {
                 io::Error::other(format!(
@@ -503,7 +569,17 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
                     r.item.id
                 ))
             })?;
+        } else {
+            drop(lock);
         }
+        // Other handoffs may have changed during the tmux write.
+        let (lock, latest) = locked(&dir)?;
+        if latest.get(index) != Some(&rows[index]) {
+            return Err(io::Error::other(
+                "handoff changed during assignment; inspect history",
+            ));
+        }
+        rows = latest;
         let r = &mut rows[index];
         r.state = if r.parent.is_some() {
             State::Restored
@@ -511,12 +587,18 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
             State::Accepted
         };
         r.updated = lifecycle::now();
+        save(&dir, &lock, &rows)?;
+        drop(lock);
+        drop(claim);
+        return show(&rows[index..=index], json, true);
     }
+    let lock = unchanged(&dir, &snapshot)?;
     save(&dir, &lock, &rows).map_err(|e| {
         io::Error::other(format!(
             "history save failed ({e}); inspect task before retrying"
         ))
     })?;
+    drop(lock);
     show(&rows[index..=index], json, true)
 }
 

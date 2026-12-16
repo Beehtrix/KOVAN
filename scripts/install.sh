@@ -4,33 +4,55 @@ set -euo pipefail
 bin=${1:?expected built kovan}
 prefix=${2:?expected install prefix}
 core="$(dirname "$bin")/../core/tmux"
+base=$(cd "$(dirname "$0")/.." && pwd -P)
 [[ $prefix == /* && $prefix != / && -x $bin && -x $core ]] || {
     echo "Expected an absolute user prefix and both executables" >&2
     exit 1
 }
-for path in "$prefix" "$prefix/bin" "$prefix/lib" "$prefix/lib/kovan" "$prefix/bin/kovan" "$prefix/lib/kovan/tmux"; do
-    if [[ -L $path ]]; then echo "Refusing linked install path" >&2; exit 1; fi
+version=$(awk -F '"' '/^version = "/ {print $2; exit}' "$base/Cargo.toml")
+actual=$("$bin" --version)
+# A revision-stamped build appends (SHA) to the package version.
+if [[ ! $version =~ ^[0-9][a-zA-Z0-9.+-]*$ || ( $actual != "kovan $version" && $actual != "kovan $version ("*")" ) ]]; then
+    echo "Binary and source versions differ. Rebuild before installing." >&2
+    exit 1
+fi
+doc="$prefix/share/doc/kovan/$version"
+set -- "$base/LICENSE" "$base/NOTICE" "$base/THIRD_PARTY.md" "$base/vendor/tmux/COPYING" "$base"/licenses/*
+cmp "$base/vendor/tmux/COPYING" "$base/licenses/tmux-COPYING"
+
+# Check the complete destination before installing any files.
+for path in "$prefix" "$prefix/bin" "$prefix/lib" "$prefix/lib/kovan" \
+    "$prefix/share" "$prefix/share/doc" "$prefix/share/doc/kovan" \
+    "$doc" "$doc/licenses" "$doc/vendor" "$doc/vendor/tmux"; do
+    if [[ -L $path || ( -e $path && ! -d $path ) ]]; then
+        echo "Expected an unlinked directory at $path" >&2
+        exit 1
+    fi
 done
 check_file() {
-    if [[ -e $2 ]] && { [[ ! -f $2 || ! -x $2 ]] || ! cmp -s "$1" "$2"; }; then
+    [[ -f $1 && ! -L $1 && -r $1 ]] || { echo "Invalid install source $1" >&2; exit 1; }
+    if [[ ! -L $2 && ! -e $2 ]]; then return 0; fi
+    if [[ -L $2 || ! -f $2 || ( $3 == 755 && ! -x $2 ) ]] || ! cmp -s "$1" "$2"; then
         echo "Installation conflict at $2. Choose a fresh PREFIX." >&2
         exit 1
     fi
 }
-check_file "$bin" "$prefix/bin/kovan"
-check_file "$core" "$prefix/lib/kovan/tmux"
-mkdir -p "$prefix/bin" "$prefix/lib/kovan"
+check_file "$bin" "$prefix/bin/kovan" 755
+check_file "$core" "$prefix/lib/kovan/tmux" 755
+for file in "$@"; do check_file "$file" "$doc/${file#"$base"/}" 644; done
+mkdir -p "$prefix/bin" "$prefix/lib/kovan" "$doc/licenses" "$doc/vendor/tmux"
 set -C
-if [[ ! -e $prefix/lib/kovan/tmux ]]; then
-    cat "$core" > "$prefix/lib/kovan/tmux"
-    chmod 755 "$prefix/lib/kovan/tmux"
-fi
-cmp "$core" "$prefix/lib/kovan/tmux"
+copy_file() {
+    if [[ ! -e $2 ]]; then
+        cat "$1" > "$2"
+        chmod "$3" "$2"
+    fi
+    cmp "$1" "$2"
+}
+for file in "$@"; do copy_file "$file" "$doc/${file#"$base"/}" 644; done
+copy_file "$core" "$prefix/lib/kovan/tmux" 755
 "$prefix/lib/kovan/tmux" -V
-if [[ ! -e $prefix/bin/kovan ]]; then
-    cat "$bin" > "$prefix/bin/kovan"
-    chmod 755 "$prefix/bin/kovan"
-fi
-cmp "$bin" "$prefix/bin/kovan"
+copy_file "$bin" "$prefix/bin/kovan" 755
 "$prefix/bin/kovan" --version
+printf 'Licenses and notices in %s\n' "$doc"
 printf 'Installed %s/bin/kovan\nAdd %s/bin to PATH if needed.\n' "$prefix" "$prefix"

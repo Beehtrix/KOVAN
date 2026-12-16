@@ -119,6 +119,28 @@ def main():
         sample_key("Tab")
         wait_for("local sidebar focus", focused, lambda pane: pane == side)
 
+        # Move the cursor to a different row. Tab returns to the previous
+        # terminal even when that row differs from the current selection.
+        assert panes() == before and focused() == side
+        tmux("send-keys", "-t", side, "Down", "Tab")
+        wait_for("sidebar return", focused, lambda pane: pane == design)
+
+        # Switch windows and immediately use the destination's own sidebar.
+        # Its older session snapshot must never return us to the source.
+        api = next(row["id"] for row in rows if row["name"] == "api-tests")
+        api_side = next(sidebars[win] for win, pane in samples.items() if pane == api)
+        sample_key("Tab")
+        wait_for("sidebar refocus", focused, lambda pane: pane == side)
+        assert panes() == before
+        tmux("send-keys", "-t", side, "/", "api", "Enter")
+        wait_for("api focus", focused, lambda pane: pane == api)
+        assert panes() == before
+        tmux("send-keys", "-t", api, "Tab")
+        wait_for("api sidebar", focused, lambda pane: pane == api_side)
+        assert panes() == before
+        tmux("send-keys", "-t", api_side, "Tab")
+        wait_for("local return after window switch", focused, lambda pane: pane == api)
+
         kovan("demo", "--detach")
         assert panes() == before and states_match(inventory())
         assert tmux("list-sessions", "-F", "#{session_name}") == "demo"

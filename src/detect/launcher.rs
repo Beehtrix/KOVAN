@@ -157,31 +157,57 @@ mod linux {
             && same_terminal(parent, child)
     }
 
+    // Follow only the foreground leader's direct ancestors. Nested login
+    // shells can have separate process groups on the same controlling tty.
+    fn shell_chain(
+        pane: &Process,
+        leader: &Process,
+        read_process: impl Fn(u32) -> Option<Process>,
+    ) -> Option<Vec<Process>> {
+        let mut chain = Vec::new();
+        let mut next = leader.parent;
+        while next != pane.pid && leader.pid != pane.pid {
+            if chain.len() == 3 || next == 0 {
+                return None;
+            }
+            let parent = read_process(next)?;
+            if parent.pid != next
+                || !same_terminal(pane, &parent)
+                || !matches!(parent.name.as_str(), "bash" | "-bash")
+            {
+                return None;
+            }
+            next = parent.parent;
+            chain.push(parent);
+        }
+        launcher(chain.first().unwrap_or(pane), leader).then_some(chain)
+    }
+
     pub(super) fn lookup(pid: u32) -> Option<&'static str> {
         let pane = process(pid)?;
         let leader = process(pane.foreground)?;
-        if !launcher(&pane, &leader) {
-            return None;
-        }
-        // Non-interactive bash wrappers can own the foreground process group
-        // while the Node launcher and native agent run as its descendants.
-        // Admit just this one extra hop. Never scan arbitrary descendants.
-        let wrapper = if node(&leader.name) {
-            None
+        let chain = shell_chain(&pane, &leader, process)?;
+        // A foreground Bash wrapper may hold a native agent directly
+        // or a single Node launcher. Every hop must stay on this terminal.
+        let direct = only_child(&leader)?;
+        let launch = if wrapped_node(&leader, &direct) {
+            &direct
         } else {
-            let child = only_child(&leader)?;
-            if !wrapped_node(&leader, &child) {
-                return None;
-            }
-            Some(child)
+            &leader
         };
-        let launch = wrapper.as_ref().unwrap_or(&leader);
-        let child = only_child(launch)?;
+        let nested;
+        let child = if launch.pid == leader.pid {
+            &direct
+        } else {
+            nested = only_child(launch)?;
+            &nested
+        };
         let kind = agent(&child.name)?;
         if process(launch.pid)? != *launch
             || process(leader.pid)? != leader
             || process(pid)? != pane
-            || process(child.pid)? != child
+            || process(child.pid)? != *child
+            || chain.iter().any(|p| process(p.pid).as_ref() != Some(p))
         {
             return None;
         }
@@ -214,6 +240,33 @@ mod linux {
             assert_eq!(agent("claude-code"), Some("claude"));
             assert_eq!(agent("codex-helper"), None);
             assert_eq!(agent("node"), None);
+        }
+
+        #[test]
+        fn nested_shells_must_connect_the_foreground_job_to_this_pane() {
+            let pane = row(10, "bash", 1, 10);
+            let leader = row(20, "bash", 19, 20);
+            let read = |pid| match pid {
+                19 => Some(row(19, "bash", 18, 19)),
+                18 => Some(row(18, "-bash", 10, 18)),
+                _ => None,
+            };
+            assert_eq!(shell_chain(&pane, &leader, read).unwrap().len(), 2);
+            assert!(shell_chain(&pane, &leader, |_| None).is_none());
+            assert!(shell_chain(&pane, &leader, |p| Some(row(p, "bash", p, p))).is_none());
+            assert!(shell_chain(&pane, &leader, |p| Some(row(p, "python", 10, p))).is_none());
+            for key in 0..3 {
+                assert!(shell_chain(&pane, &leader, |pid| {
+                    let mut p = read(pid)?;
+                    match key {
+                        0 => p.tty += 1,
+                        1 => p.session += 1,
+                        _ => p.foreground += 1,
+                    }
+                    Some(p)
+                })
+                .is_none());
+            }
         }
 
         #[test]

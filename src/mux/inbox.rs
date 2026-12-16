@@ -87,6 +87,8 @@ enum Source {
         active: bool,
     },
     Handoff {
+        age_ms: u64,
+        needs_review: bool,
         stage: String,
         from: String,
         to: String,
@@ -145,7 +147,8 @@ impl Report {
         });
     }
 
-    fn add_handoff(&mut self, row: journal::Pending, stage: String) {
+    fn add_handoff(&mut self, row: journal::Pending, stage: String, created: u64) {
+        let age_ms = self.captured_ms.saturating_sub(created);
         // Do not serialize Pending directly. Its note belongs in the journal.
         self.items.push(Item {
             state: "pending",
@@ -153,6 +156,8 @@ impl Report {
             id: clean(&row.id),
             task: clean(&row.task),
             source: Source::Handoff {
+                age_ms,
+                needs_review: age_ms >= 4 * 60 * 60 * 1000,
                 stage,
                 from: clean(&row.from),
                 to: clean(&row.to),
@@ -228,7 +233,23 @@ impl Report {
                         label
                     )?;
                 }
-                Source::Handoff { from, to, stage } => write!(out, "{from} → {to}  ·  {stage}")?,
+                Source::Handoff {
+                    from,
+                    to,
+                    stage,
+                    age_ms,
+                    needs_review,
+                } => write!(
+                    out,
+                    "{from} → {to}  ·  {stage}  ·  {}h {}m{}",
+                    age_ms / 3600000,
+                    age_ms / 60000 % 60,
+                    if *needs_review {
+                        " · review overdue"
+                    } else {
+                        ""
+                    }
+                )?,
             }
             if !item.task.is_empty() {
                 write!(out, "  ·  {}", item.task)?;
@@ -275,10 +296,16 @@ fn collect(mux: &Mux, all: bool) -> Report {
     }
     match journal::pending(if all { mux } else { &pinned }, all) {
         Ok(rows) => {
-            for (sid, mut row, stage) in rows {
+            for journal::OpenHandoff {
+                sid,
+                item: mut row,
+                stage,
+                created,
+            } in rows
+            {
                 if let Some(active) = targets.iter().find(|t| t.id == sid) {
                     row.session.clone_from(&active.name);
-                    report.add_handoff(row, stage);
+                    report.add_handoff(row, stage, created);
                 }
             }
         }
@@ -294,10 +321,11 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
         println!("{HELP}");
         return Ok(());
     }
-    let (mut all, mut json) = (false, false);
+    let (mut all, mut json, mut stale) = (false, false, false);
     for arg in args {
         match *arg {
             "--all" if !all => all = true,
+            "--stale" if !stale => stale = true,
             "--json" if !json => json = true,
             _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, HELP)),
         }
@@ -305,7 +333,18 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
     if all && mux.anchor.as_deref().is_some_and(|s| s.starts_with('$')) {
         return Err(io::Error::other("choose either -t SESSION or --all"));
     }
-    let report = collect(mux, all);
+    let mut report = collect(mux, all);
+    if stale {
+        report.items.retain(|i| {
+            matches!(
+                &i.source,
+                Source::Handoff {
+                    needs_review: true,
+                    ..
+                }
+            )
+        });
+    }
     let mut out = io::stdout().lock();
     if json {
         serde_json::to_writer(&mut out, &report)?;
@@ -327,6 +366,7 @@ mod tests {
 
     fn pane(id: &str, state: &str) -> Pane {
         Pane {
+            activity: Default::default(),
             id: id.into(),
             name: "Tasarım\x1b]2;bad\u{7}".into(),
             window: "0 work\narea".into(),
@@ -339,6 +379,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn overdue_at_four_hours_does_not_cancel() {
+        let mut report = Report {
+            captured_ms: 14_400_001,
+            ..Report::default()
+        };
+        for t in [1, 2] {
+            report.add_handoff(
+                journal::Pending {
+                    id: format!("h{t}"),
+                    from: "%0".into(),
+                    to: "%1".into(),
+                    task: "test".into(),
+                    note: "private".into(),
+                    session: "lab".into(),
+                },
+                "build".into(),
+                t,
+            );
+        }
+        let data = serde_json::to_value(&report.items).unwrap();
+        assert_eq!(data[0]["state"], "pending");
+        assert_eq!(data[0]["needs_review"], true);
+        assert_eq!(data[1]["needs_review"], false);
+    }
     #[test]
     fn orders_items_and_excludes_notes_and_control_text() {
         let mut report = Report::default();
@@ -362,6 +427,7 @@ mod tests {
                 note: "private-body".into(),
             },
             "verify".into(),
+            0,
         );
         report.finish();
         let ids: Vec<_> = report.items.iter().map(|i| i.id.as_str()).collect();

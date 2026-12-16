@@ -8,6 +8,18 @@ socket="$dir/workflow.sock"
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
 export HOME="$dir" SHELL=/bin/sh XDG_STATE_HOME="$dir/state" XDG_CONFIG_HOME="$dir/config"
 mkdir -m 700 "$XDG_STATE_HOME" "$XDG_CONFIG_HOME"
+if command -v flock >/dev/null && command -v timeout >/dev/null; then
+    mkdir -m 700 "$XDG_STATE_HOME/kovan"
+    check_lock() {
+        if flock "$XDG_STATE_HOME/kovan" timeout 4 "$bin" "$@" 2>"$dir/locked"; then return 1; fi
+        grep -q 'lock timed out' "$dir/locked"
+    }
+    check_lock cancel h1
+    check_lock flow studio mail alice
+    echo 'PASS  bounded wait for a contended journal and Flow'
+else
+    echo 'SKIP  lock contention requires flock and timeout'
+fi
 trap 'echo "Workflow check failed at line $LINENO" >&2' ERR
 trap 'if [[ -S $socket ]]; then tmux -S "$socket" kill-session -t "=studio" || tmux -S "$socket" kill-session -t "=renamed"; fi' EXIT
 

@@ -1,0 +1,242 @@
+[KOVAN](../README.md) / [Documentation](../README.md#documentation) / [CLI](cli.md)
+
+# JSON interfaces for automation
+
+This page lists the machine-readable outputs of KOVAN 0.9.0-alpha.2, field by field, as the serializers in `src/` produce them. Command syntax and exit codes are in [cli.md](cli.md).
+
+## Conventions
+
+- **One document per command.** Each command prints one JSON value followed by a newline. The exceptions are `flow watch` and `flow serve`, which print one JSON object per line (JSON Lines).
+- **Check the exit status first.** `inbox`, `machines` and `fleet` print a full but partial result and then exit 1. `wait --json` prints a result for exit 0 and 124 but nothing for exit 1. Every other failure prints only `kovan: MESSAGE` on stderr.
+- **Times** are Unix epoch milliseconds (`captured_ms`, `created`, `updated`, `at_ms`, `heartbeat_ms`, `sampled_ms`) unless marked otherwise. Machine pins carry the tmux server start time in seconds, and `activity_observed_at` is in seconds too.
+- **Key order is not significant.** Some objects come out in declaration order and others sorted by key.
+- **IDs:** panes `%N`, windows `@N`, sessions `$N`, handoffs `h` + digits. Names (sessions, hosts, projects, workers, skills, task and request IDs) follow the rule: 1–48 ASCII letters, digits, `_`, `-`, not starting with `-`.
+- **Text fields are data.** tmux removes C0 control characters from pane metadata, and `inbox`, `fleet`, `machines` and `roster` also replace other control and bidirectional characters with U+FFFD. `list` and `home --json` do not do that second pass. Sanitize these fields before showing them in a terminal or a page.
+- **`detail` is diagnostic.** It is a rule identifier or a short reason. Its wording can change between releases. Branch on `state`.
+
+## Versioning
+
+| Interface | Version marker | Notes |
+| --- | --- | --- |
+| `list`, `classify`, `inbox`, `wait`, `home --json` | none | Covered by the KOVAN release version (`kovan --version`). |
+| Handoff records (`handoff`, `accept`, `cancel`, `restore`, `history`, `handoffs.json`) | none | The optional `transfer` member exists only on records created by `transfer`. |
+| `machines --json`, endpoint inventory, transfer proposal | `version: 1` | Endpoints refuse an inventory or proposal with any other version. <!-- src/mux/machines.rs:21, 309-311, 534 --> |
+| `flow --via` exchange | `version: 1` | Checked by the caller. <!-- src/mux/machines/flow.rs:781-819 --> |
+| Flow ledger | file name `flow-v1.json` | Internal storage, not an API. |
+
+0.9.0-alpha.2 is a pre-release, and the field sets below are not frozen. Alpha.2 added the activity fields to `list`, `age_ms` and `needs_review` to inbox handoff items, `registered` to roster rows and `server` to Flow workers. Write consumers that ignore unknown members. KOVAN's own cross-machine messages are stricter: the machines file, proposals, receipts and pins reject unknown members, so run the same KOVAN version on every endpoint. <!-- src/mux/machines.rs:22-40, 93-102, 439-451, 548-555 -->
+
+## `list`
+
+`kovan [-L|-S] [-t SESSION] list` prints an array of **Pane** objects, one per non-sidebar pane of the session. <!-- src/mux.rs:63-76, 434-504 -->
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `id` | string | Pane ID, `%N`. Valid only on this server, and only until it restarts. |
+| `name` | string | `@kovan-name` if set, otherwise `AGENT %N`, otherwise `COMMAND %N` (`shell %N` without a command). |
+| `window` | string | `WINDOW_INDEX WINDOW_NAME`. |
+| `agent` | string or null | Canonical agent name (`claude`, `codex`, `gemini`, …), or null. |
+| `state` | string | Combined state: `working`, `blocked`, `idle`, `done`, `down` or `unknown`. Equal to `pane_state` unless the activity feed changed it. |
+| `detail` | string | Why: `pane process exited`, `pane_report`, `local_demo`, `pane in mode`, `unrecognized process`, `snapshot unavailable`, or a detection rule ID. |
+| `active` | bool | Active pane of the active window. |
+| `task` | string | `@kovan-task`, empty if none. |
+| `lane` | string | Pinned board lane (`todo`, `doing`, `review`, `done`) or empty for automatic. |
+| `pane_state` | string | The terminal reading before activity evidence is applied. |
+| `codename` | string or null | `NAME` when the window is named `T` + number + `-` + `NAME` and `NAME` passes the name rule, else null. A display label only. |
+| `job_count` | integer or null | Background jobs reported for this session and window by a fresh, valid feed. Null when there is no such count, which is not the same as 0. |
+| `activity_status` | string | `disabled` (no feed for this socket), `fresh` (a count was found), `unmapped` (valid feed without this window), `unavailable` (feed on, but missing, invalid, stale or for another socket). |
+| `activity_observed_at` | integer or null | `observed_at` of a valid feed, Unix seconds. |
+| `state_source` | string | `pane` (screen, process or mode), `report` (a fresh `kovan report`), `background` (jobs above 0) or `activity` (idle pane vetoed by the feed). |
+| `state_reason` | string | `detail`, or `active_background_jobs`, `unmapped_worker`, `activity_unavailable`, `idle_title_without_empty_composer`. |
+
+The activity fields and their rules are described in [cli.md](cli.md#activity-and-the-read-only-desk). They come first in the object because they are flattened into it. <!-- src/mux.rs:63-76, src/mux/home/activity.rs:13-24, 86-156 -->
+
+```json
+[{"pane_state":"unknown","codename":null,"job_count":2,"activity_status":"fresh","activity_observed_at":1797376347,
+  "state_source":"background","state_reason":"active_background_jobs","id":"%0","name":"cat %0","window":"0 work",
+  "agent":null,"state":"working","detail":"unrecognized process","active":true,"task":"Write docs","lane":""}]
+```
+
+## `home --groups FILE --json`
+
+An array of groups in display order: <!-- src/mux/home.rs:1143-1152 -->
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `group` | string | Group name from the file, or the session name for ungrouped panes. |
+| `session` | string | Session name. |
+| `panes` | array of Pane | Same schema as `list`. |
+| `unavailable` | bool | The session's panes could not be read. |
+
+## `classify`
+
+`{"state": STRING, "detail": STRING}`: the same `state` values as `list` except `down`, and `detail` is the rule ID (`unknown_agent` for an unrecognized `--agent`, `no_match` when no rule matched). <!-- src/mux.rs:919-928, src/detect/mod.rs:110-115 -->
+
+## `inbox --json`
+
+One **Report** object. <!-- src/mux/inbox.rs:26-109 -->
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `captured_ms` | integer | Capture time. |
+| `scope` | string | `session` or `all`. |
+| `sessions` | array of `{id, name}` | Sessions read, sorted by name, then ID. |
+| `items` | array of Item | Attention items, sorted blocked, down, pending, done, then by session and pane number. |
+| `errors` | array of string | Human-readable read failures. |
+| `complete` | bool | `errors` is empty. When false the command exits 1. |
+| `working`, `idle`, `unknown` | integer | Panes counted but not listed. |
+
+**Item** has `state`, `session`, `id`, `task` and a `kind` discriminator:
+
+| `kind` | `state` | Extra fields |
+| --- | --- | --- |
+| `pane` | `blocked`, `down` or `done` | `window` (string), `name` (string), `active` (bool) |
+| `handoff` | `pending` (open handoff, including `assigning`) | `age_ms` (integer, `captured_ms` minus creation time), `needs_review` (bool, true at four hours or more), `stage`, `from`, `to`. For a cross-machine record, `from` and `to` read `MACHINE/%N`. |
+
+For a handoff item `id` is the journal ID and `session` the session name. Notes and `detail` are never included. With `--stale`, `items` holds only handoffs with `needs_review: true`, while the counts and `complete` are unchanged. `needs_review` is advisory and never closes a request.
+
+```json
+{"captured_ms":1797375551982,"scope":"session","sessions":[{"id":"$0","name":"docs"}],
+ "items":[{"state":"pending","session":"docs","id":"h1797375551939000001","task":"Write the CLI reference",
+           "kind":"handoff","age_ms":43,"needs_review":false,"stage":"verify","from":"%0","to":"%2"}],
+ "errors":[],"complete":true,"working":0,"idle":0,"unknown":3}
+```
+
+`fleet` reads these files back. It needs `captured_ms` (non-zero), `complete`, `working`, `idle`, `unknown` and `items[].{session, id, state, task}`, and it uses `name`, `from`, `to` and `stage` when present. Item states other than `blocked`, `down`, `done` and `pending` make the snapshot invalid. <!-- src/mux/fleet.rs:11-53 -->
+
+## `wait --json`
+
+<!-- src/mux/wait.rs:230-241 -->
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `id` | string | The pane argument. |
+| `state` | string | Last observed state (`unknown` if nothing was classified). |
+| `matched` | bool | A requested state was observed and confirmed. Exit 0. |
+| `timed_out` | bool | Always `!matched`. Exit 124. |
+| `elapsed_ms` | integer | Time since the command started. |
+
+## Handoff record
+
+Printed by `handoff`, `accept`, `cancel` and `restore` (one object) and by `history` (an array), and stored as an array in `handoffs.json`. <!-- src/mux/journal.rs:12-63 -->
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `id` | string | `h` + creation milliseconds + 6-digit sequence. |
+| `session` | string | Session name when the record was created. `history -t` filters on it. |
+| `from`, `to` | string | Source and destination pane IDs (`%N`), on the destination machine for transfers. |
+| `task` | string | Title to apply, 1–120 characters. |
+| `note` | string | Operator note, 1–1000 characters. **Private:** excluded from `inbox` and `fleet`. |
+| `stage` | string | `discover`, `build`, `verify` or `decide`. |
+| `state` | string | `pending`, `assigning`, `accepted`, `cancelled` or `restored`. See [handoff states](architecture.md#handoff-states). |
+| `created`, `updated` | integer | Milliseconds. |
+| `target` | object | Destination binding: `server` (`"PID:START_TIME"` of the tmux server), `session_id` (`$N`), `window` (`@N`), `pid` (destination pane process). |
+| `parent` | string or null | Source record of a `restore`. |
+| `transfer` | Proposal, optional | Present only on records created by `machine-receive`. |
+
+```json
+{"id":"h1797375551939000001","session":"docs","from":"%0","to":"%2","task":"Write the CLI reference",
+ "note":"Check flags","stage":"verify","state":"accepted","created":1797375551939,"updated":1797375558017,
+ "target":{"server":"519760:1797375546","session_id":"$0","window":"@0","pid":521171},"parent":null}
+```
+
+## Machines
+
+### Pin
+
+A pane is addressed across machines by a **Pin**, as an object or encoded as `SERVER.STARTED.SESSION.WINDOW.PANE.PID` (decimal, no leading zeros; the encoding must round-trip exactly). <!-- src/mux/machines.rs:93-135 -->
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `server` | integer | tmux server PID (non-zero). |
+| `started` | integer | tmux server start time, Unix seconds (non-zero). |
+| `session`, `window`, `pane` | integer | Numeric parts of `$N`, `@N`, `%N`. |
+| `pid` | integer | Pane process ID. |
+
+### `machines FILE --json`
+
+`{"version": 1, "complete": BOOL, "machines": [Status...]}`. `complete` is false when any machine is offline, and the command then exits 1. <!-- src/mux/machines.rs:331-386 -->
+
+**Status**: `machine` (configured name), `online` (bool), `panes` (array of Row, empty when offline).
+
+**Row**: <!-- src/mux/machines.rs:137-155, 166-233 -->
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `session` | string | Session name. |
+| `name` | string | Pane label, as in `list`. |
+| `state` | string | `list` states, plus `shell` for an unrecognized process. |
+| `task` | string | Task title or empty. |
+| `pin` | Pin | Pane identity. |
+| `active` | bool | Active pane of its window. |
+| `available` | bool | Live, not in copy mode, has a PID. |
+| `target` | string | `MACHINE/ENCODED_PIN`, the value `transfer` expects. Omitted in the raw endpoint inventory. |
+
+The raw endpoint inventory (`kovan -L SERVER machine-inventory`) is `{"version": 1, "panes": [Row...]}` without `target`. It covers every session on that server.
+
+### `transfer`
+
+The caller sends a **Proposal** on the destination's stdin and prints the **Receipt** it gets back. <!-- src/mux/machines.rs:439-583 -->
+
+Proposal: `version` (1), `request` (request ID), `origin` and `destination` (machine names, different), `from` and `to` (encoded pins), `title` (source task, 1–120 printable characters, not ending in `;`), `note` (1–1000), `stage`.
+
+Receipt (stdout of `transfer`):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `request` | string | The request ID sent. |
+| `id` | string | Handoff ID in the destination journal. |
+| `to` | string | Encoded destination pin. |
+| `state` | string | State of that handoff record (`pending` for a new proposal). |
+
+A refusal (`refused` on the destination) or a missing or mismatched receipt makes `transfer` exit 1 without JSON.
+
+### `roster --json`
+
+An array of seats read from `mesh-list --json`, which must emit a stream of JSON objects (concatenated or newline-separated) with all five fields: `codename`, `role`, `terminal_backend` (strings, cleaned), `agent_ready`, `alive` (bools).
+
+With `--local`, each roster row also has `registered: true`, and unregistered local windows follow as `{"codename", "role": "local-only", "registered": false, "agent_ready": false, "terminal_backend": "tmux", "alive": false, "pane_present": true, "session"}`. <!-- src/mux/machines/roster.rs:53-103 --> <!-- src/mux/machines/roster.rs:13-52 -->
+
+## Flow
+
+All Flow actions print JSON except `desk`. Field values are validated text. <!-- src/mux/machines/flow.rs:49-108, 377-414, 467-643 -->
+
+**Worker** (`enroll`, `pause`, `resume`): `project`, `name`, `skill`, `pin` (Pin object), `enabled` (bool).
+
+**Job** (`submit`, `retry`, `show`, `read` and every job action):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `project`, `id` | string | Project and task ID. |
+| `origin` | string | Submitter label. |
+| `skill`, `title` | string | Routing skill and title. |
+| `worker` | string | Assigned worker, empty while waiting. |
+| `pin` | Pin or null | Worker pane bound at assignment. |
+| `attempt` | integer | 1 for a new task, +1 per retry. |
+| `previous` | string or null | Retried task ID. |
+| `state` | string | `waiting`, `recorded`, `seen`, `accepted`, `running`, `needs_input`, `uncertain`, `cancelling`, `cancelled`, `declined`, `result`, `verified`. |
+| `events` | array of Event | The thread, oldest first. |
+| `read` | object | Recipient name → highest acknowledged `seq`. |
+| `heartbeat_ms` | integer | Last lease renewal, 0 before acceptance. |
+| `outcome` | string | `ok`, `failed`, `partial` or empty. |
+| `summary`, `evidence` | string | From `result`. |
+
+**Event**: `seq` (1-based, contiguous), `at_ms`, `kind` (`submitted`, `recorded`, `seen`, `accepted`, `decline`, `started`, `question`, `answer`, `cancel`, `stopped`, `result`, `late_result`, `verified`, `stalled`), `actor` (label or `system`), `to` (recipient label, empty for `submitted` or when no worker is assigned yet), `body` (the title for `recorded`, the text for `question` and `answer`, the summary for `result` and `late_result`, `No current heartbeat` for `stalled`, else empty). The transitions behind each kind are listed in [architecture.md](architecture.md#flow-ledger).
+
+**Report** (`status`, `tick`):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `project` | string | Project. |
+| `workers[]` | object | `name`, `server` (tmux server PID of the bound pane), `pane` (`%N`), `skill`, `enabled`, `source` (`state_source` of the pane: `pane`, `report`, `background`, `activity`, or `disconnected`), `sampled_ms`, `age_ms`, `stale` (no live observation, or older than 5 s), `eligible` (would receive work now), `state` (Row state or `offline`), `unread` (integer). |
+| `jobs[]` | object | `id`, `title`, `worker`, `attempt`, `state`, `overdue` (lease expired, not yet ticked), `origin`, `skill`, `outcome`. |
+
+**Mail** (`mail NAME`): `{"unread": N, "quiet": BOOL, "items": [{id, attempt, title, event, state}]}`. `quiet` reports whether `NAME` is muted at the current UTC hour. `watch` and `serve` print each new item once, as its own line, while not muted.
+
+Other replies: `quiet` → `[FROM, TO]`; `jump` → `{"pane": "%N"}`.
+
+**Remote exchange** (`flow --via`): the request is the JSON array `[PROJECT, ACTION, ARGS...]` (under 16 KiB) on stdin of `machine-flow`. The reply is `{"version": 1, "request": [same array], "reply": VALUE}`, or `{"version": 1, "request": [...], "refused": ERROR_KIND}` where `ERROR_KIND` is a generic error category, not the message. <!-- src/mux/machines/flow.rs:772-787 -->
+
+## Files written by KOVAN
+
+Both files are private (directory 0700, files 0600) under `$XDG_STATE_HOME/kovan/` or `~/.local/state/kovan/`. Their layout matches the records above. Each write replaces the file atomically, but prefer `history` and `flow ... show`, which also validate the contents. Details are in [architecture.md](architecture.md#data-and-journals).

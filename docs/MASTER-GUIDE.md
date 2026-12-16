@@ -4,6 +4,10 @@
 
 **Product decision.** Keep a live terminal within reach of the operator, show which agent needs a decision, and move work without silently submitting a prompt. A useful first run requires no provider, cloud account or global hook.
 
+## Personal desktop scope
+
+Use the [machine desk](machines.md) for a live terminal and [Flow](flow.md) to coordinate tasks. They operate independently of a paid service, enterprise registry or phone. An optional integration must preserve that separation. See [desktop evidence](competition.md) for the measured limits.
+
 ## The operator loop
 
 ```text
@@ -14,7 +18,8 @@
                                                                  ↓
 Operator keyboard ──→ Right PTY ──→ KOVAN attachment ──→ Source tmux session
 
-Task title + stage + note ──→ Pending record ──→ Human acceptance ──→ Title
+Legacy title handoff → pending record → human acceptance → title
+Flow → waiting → recorded → seen → accepted → started → question or result → review
 ```
 
 The roster cannot be used as a terminal address. A machine can be unavailable without invalidating the others. On a switch, only the disposable display client changes. The source server owns the processes. The operator remains responsible for reviewing prompts and deciding whether an agent should act.

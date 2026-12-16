@@ -1,0 +1,82 @@
+[KOVAN](../README.md) / [Roadmap](ROADMAP.md) / [CLI](cli.md)
+
+# Follow a task from request to review
+
+Flow is a personal desktop queue. Use it with one trusted OS account on one coordinator. A second computer can use the same queue over SSH. There is no cloud service, provider API key or external broker in this path.
+
+## A first task
+
+Choose a real pane from `kovan -L kovan -t studio list`. Replace `%2` below. The examples assume a managed tmux server named `kovan`. For another server, change the selector everywhere. Project, worker, capability and task names use 1–48 ASCII letters, digits, underscores or hyphens and cannot begin with a hyphen.
+
+```sh
+kovan -L kovan flow studio enroll reader review %2
+kovan -L kovan flow studio submit docs1 author review "Check the install guide"
+kovan -L kovan flow studio desk
+```
+
+The desk redraws every two seconds. **Tab** moves between workers and tasks. Use **↑/↓** to select, **Enter** to open a thread, **Esc** to return and **q** to quit. Opening a thread keeps its unread count intact. Redirect the command to print a compact snapshot. Use `status` for JSON.
+
+`submit` tries to place waiting work in arrival order. With no match, the job stays **waiting**. Run `tick` to check again. Run `watch author 600` in another terminal for ten minutes of scheduling and notifications. The desk by itself never schedules work. Use `jump reader` for a deliberate local focus change.
+
+A worker must be enabled, enrolled for the same project and capability, different from the origin, idle on the recorded pane, free of a task title and free of another active Flow assignment. KOVAN binds the tmux server lifetime, session, window, pane and pane process. A second observation checks the pane before assignment, acceptance and start. A disconnected or stale observation cannot qualify. The five-second age limit concerns the local scan. Agent reports have their own 30-second limit. Neither a pane title nor an idle report alone is sufficient. Only recognized empty Codex or Claude composers currently qualify. A shell, demo pane, ambiguous layout, visible queue, active draft or copy mode is ineligible. If the pane is replaced, cancel or resolve outstanding work and explicitly enroll again.
+
+## Record actual progress
+
+These are separate actions by the participating operator or worker integration. Use each command when the event actually happens. A recorded offer does not start a model. A manual start event is an assertion by the caller.
+
+```sh
+kovan -L kovan flow studio mail reader
+kovan -L kovan flow studio seen docs1 reader 1
+kovan -L kovan flow studio accept docs1 reader 1
+kovan -L kovan flow studio started docs1 reader 1
+kovan -L kovan flow studio heartbeat docs1 reader 1
+kovan -L kovan flow studio ask docs1 reader 1 "Which platform?"
+kovan -L kovan flow studio answer docs1 author 1 "Linux desktop"
+kovan -L kovan flow studio result docs1 reader 1 ok "Install check passed" "checks/install.log"
+kovan -L kovan flow studio show docs1
+kovan -L kovan flow studio verify docs1 reviewer 1
+```
+
+Use the returned attempt number. The first attempt is 1. Only a different reviewer label can record verification. The reviewer should inspect the exact outcome, summary and evidence before doing so. Evidence is a text reference. Flow does not open a file or run a command from that field. A failed or partial result is retained even after review. Worker and reviewer names have meaning inside a trusted account. They provide no proof of separate human identities.
+
+| Situation | Action |
+| --- | --- |
+| Lost response | Query `show ID`. Replay the same submission with its original ID and arguments. Conflicting content is refused. A repeated start is refused. An identical result returns the recorded outcome. |
+| Read a notification | `mail NAME` returns unread events. Use `read ID NAME SEQ` to acknowledge that recipient's events through a specific sequence. Reads survive a reconnect. |
+| Quiet hours | `quiet NAME 22 7` suppresses watch output from 22:00 up to 07:00 UTC. The inbox retains messages. Clear with `quiet NAME 0 0`. Restarting watch may redisplay unacknowledged events. |
+| No progress | After five minutes without a heartbeat in accepted or running, the next tick emits one stalled event and holds capacity. An open question waits for the origin's answer. No automatic retry follows. |
+| Stop | `pause NAME` prevents further placement and starts. `resume NAME` checks the bound target. Stop a foreground monitor with Ctrl-C. Pausing does not end a model process. |
+| Decline or cancel | `decline ID WORKER ATTEMPT` declines an offer. `cancel ID ORIGIN ATTEMPT` cancels unstarted work. Running work requires `stopped ID WORKER ATTEMPT` or a returned result. A late result stays attached to the cancelled attempt. |
+| Try again | Use `retry ID ORIGIN ATTEMPT NEW_ID` after decline, cancellation or a verified unsuccessful result. The linked job gets a higher attempt number. An existing retry cannot fork a second child. |
+| Report failure | Replace `ok` with `failed` or `partial` and include the available evidence. A terminal returning to idle never records success. |
+
+## Opt-in inventory worker
+
+Enroll a separate eligible pane with skill `inventory`, submit an inventory job and run `serve` in a separate foreground terminal. This built-in worker performs only a local pane inventory. It records a start inside its own routine and returns the pane count and a timestamped identity reference. It does not type into the pane, execute a title as code, wake an external model or authorize arbitrary actions.
+
+```sh
+kovan -L kovan flow studio enroll scout inventory %3
+kovan -L kovan flow studio submit scan1 author inventory "Count active workspace panes"
+kovan -L kovan flow studio serve scout 30
+kovan -L kovan flow studio mail author
+```
+
+Both `watch` and `serve` run for 1–3600 seconds. They refresh scheduling while active. Only `serve` consumes the fixed inventory work. No permanent service is installed.
+
+## One coordinator from another desktop
+
+Use an explicitly trusted [machines file](machines.md) and the same KOVAN version on each end. Choose a single authoritative endpoint for a project.
+
+```sh
+kovan flow --via machines.toml east studio status
+kovan flow --via machines.toml east studio submit docs2 author review "Review FAQ"
+kovan flow --via machines.toml east studio show docs2
+```
+
+A request travels over the existing machine channel as bounded JSON on standard input. The caller checks the version, echoed arguments and task identity before accepting the reply. An unavailable endpoint or mismatched reply is unconfirmed. Check the original endpoint before retrying. Use the same coordinator for every action. The desk over this route prints one snapshot. Run the interactive desk, jump and monitors locally on the coordinator.
+
+## Storage and limits
+
+The private user directory contains `flow-v1.json` beside the separate handoff journal. Writers wait up to one second for the state lock. External observations run outside the lock. Before a write, Flow checks the snapshot again and retries if another writer changed it. Writes use a synced temporary file and atomic replacement. There is no replication, multi-master conflict resolution, automatic deletion, or background worker after exit. Keep this directory on a local filesystem. Task text, questions and evidence references are plaintext and may also appear in shell history. Keep secrets and transcripts out. Projects filter records and routing within this account. Use separate accounts for separate trust boundaries.
+
+[Real terminal scenario](../tests/flow.sh) · [Duplicate-delivery benchmark](../tests/flow_race.py) · [Source](../src/mux/machines/flow.rs)

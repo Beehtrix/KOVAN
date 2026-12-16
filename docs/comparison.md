@@ -2,13 +2,13 @@
 
 # Which workspace fits your workflow?
 
-**Snapshot · 14 December 2026** · [Summary](../README.md#compare-workspaces) · [Offline comparison](compare.html)
+**Snapshot · 15 December 2026 · KOVAN 0.9.0-alpha.2** · [Desktop view (19 checks)](competition.md) · [Two-computer trial](competition.md#two-computer-trial) · [Offline comparison](compare.html) · [Matrix as data](comparison-data.json)
 
 Start with the task you care about. A developer already running tools inside tmux may prioritize direct typing and shell automation. Someone reviewing changes from a phone may prioritize a mobile client and remote management. A point in one category cannot compensate for a required feature in another.
 
 ## Method
 
-These checks were defined before the 0.7 workflow changes. Each row has two equally weighted checks. **AB** earns two points. **A** or **B** earns one. **—** earns none because we did not establish either check from the selected evidence. A blank in the evidence can mean a documentation gap. The count covers first-party surfaces, including optional features and disclosed betas. Arbitrary third-party plugins and hypothetical scripts do not qualify.
+The checks were defined before the 0.7 workflow changes and are unchanged. Each category has two equally weighted checks. **AB** earns two points. **A** or **B** earns one. **—** earns none because we did not establish either check from the cited evidence. A blank can mean a documentation gap. The count covers first-party surfaces, including optional features and disclosed betas. Arbitrary third-party plugins and hypothetical scripts do not qualify.
 
 | Category | Check A | Check B |
 | --- | --- | --- |
@@ -23,63 +23,117 @@ These checks were defined before the 0.7 workflow changes. Each row has two equa
 | Continuity | Return to retained work after disconnecting | Recover stored work after a server restart |
 | Interfaces | Use a web UI or integrated browser companion | Interact with an agent through a mobile client |
 
+KOVAN is scored only from its own source and the `kovan --help` output of the 0.9.0-alpha.2 build. Other tools are scored from their public repositories at the commit named in each section, read on 15 December 2026. Links are pinned to that commit so a reader sees the same text we scored. The [desktop view](competition.md) re-reads tmux, Orca, cmux and T3 Code at later commits. Every score in both views agrees.
+
 ## Evidence matrix
 
-| Category | KOVAN 0.7 | tmux | Herdr | Orca | cmux | T3 Code |
+**20 checks, including the mobile client.** The desktop totals below the table omit that check.
+
+| Category | KOVAN 0.9 | tmux | Herdr | Orca | cmux | T3 Code |
 | --- | --- | --- | --- | --- | --- | --- |
-| Terminal | AB | A | AB | AB | AB | AB |
+| Terminal | AB | AB | AB | AB | AB | AB |
 | Activity | AB | — | AB | AB | AB | AB |
-| Attention | AB | — | AB | AB | AB | AB |
+| Attention | AB | AB | AB | AB | AB | AB |
 | Organization | AB | AB | AB | AB | AB | AB |
-| Handoff | AB | — | AB | AB | B | AB |
+| Handoff | AB | — | AB | AB | AB | AB |
 | Review | AB | — | — | AB | A | AB |
-| Automation | AB | A | AB | AB | AB | A |
-| Remote | A | A | AB | AB | AB | AB |
+| Automation | AB | A | AB | AB | AB | AB |
+| Remote | AB | A | AB | AB | AB | AB |
 | Continuity | AB | A | AB | AB | AB | AB |
 | Interfaces | A | — | B | AB | AB | AB |
-| **Total** | **18** | **6** | **17** | **20** | **18** | **19** |
+| **Total / 20** | **19** | **9** | **17** | **20** | **19** | **20** |
 
-A saved note and a resumed agent conversation both qualify as retained context. They deliver different amounts of information. A text diff and a full editing surface also have different capabilities. The table deliberately makes no claim about response speed or detection accuracy.
+**Desktop totals out of 19** · KOVAN 19, tmux 9, Herdr 16, Orca 19, cmux 18 and T3 Code 19.
+
+The [desktop view](competition.md) is this matrix without Interfaces B, the mobile check, for every tool. Only Herdr, Orca, cmux and T3 Code lose a point there. The desktop view also lists the [conditions behind each KOVAN point](competition.md#evidence-matrix), such as Linux-only browsing and an authenticated GitHub CLI for pull requests.
+
+A saved note and a resumed agent conversation both qualify as retained context, although they carry different amounts of information. A text diff and a full editing surface also differ. The table makes no claim about speed, detection accuracy or polish.
+
+### Changes since the 14 December snapshot (KOVAN 0.7)
+
+| Tool | Cell | Was | Now | Reason |
+| --- | --- | --- | --- | --- |
+| KOVAN | Remote | A | AB | 0.9 adds a live machine desk (`kovan machines FILE`, `kovan desk --machines FILE`) and a two-computer Linux trial; 0.7 only read saved snapshots offline. |
+| tmux | Attention | — | AB | Bell and activity monitoring highlight a window, and the `M-n` binding moves to it. Neither identifies an agent's state. |
+| tmux | Terminal | A | AB | The status line lists windows while you type, and in mouse mode a click on it selects a window. This meets the persistent navigator check, as the [desktop view](competition.md#evidence-matrix) records. |
+| cmux | Handoff | B | AB | `cmux agent message` routes task text to another agent through its hooks and `cmux agent inbox` tracks replies. |
+| T3 Code | Automation | A | AB | The `t3_thread_wait` tool accepts a named settlement condition and a timeout. |
+
+Totals moved from KOVAN 18 → 19, tmux 6 → 9, cmux 18 → 19 and T3 Code 19 → 20. Herdr (17) and Orca (20) are unchanged. The tmux, cmux and T3 Code changes credit evidence the 0.7 review overlooked; they do not date when the features shipped.
 
 ## Sources and scope
 
-### KOVAN · 18
+### KOVAN 0.9 · 19
 
-The [0.7 candidate](https://github.com/umitkacar/KOVAN/tree/805ff94b24e031951c8f044e561b84165115845d) is a Rust application using the bundled tmux 3.8a release and detector code adapted from Herdr. The [desk](../tests/desk.sh), [workflow](../tests/workflow.sh) and [review](../tests/review.rs) scenarios cover distinct behaviors. The local operator selects a task, proposes a title and note, then explicitly accepts the transfer. The destination keeps its own process. [Fleet](cli.md#offline-snapshots) reads saved files. It earns no live host-management point. The optional Linux browser qualifies for A only. There is no mobile controller.
+Evidence is the 0.9.0-alpha.2 source and its `kovan --help` output.
 
-The [0.6 baseline](https://github.com/umitkacar/KOVAN/tree/21417ea32f573d47c376f588ef8e2b7b4cd5b1a9) earned 14 under the same checks. The four added checks are handoff A and B, automation B and continuity B. Two of those use the same journal. Handoff retains a record, while continuity requires a successful restore after restarting the server.
+- **Terminal AB** · Splits come from the bundled tmux 3.8a. `kovan open` adds a sidebar while focus stays in the terminal. `kovan desk` keeps a left rail beside a read-only view of the selected pane, and `kovan desk --interactive` lets you type there on an unmanaged personal server ([rail](../src/rail.rs), [sidebar](../src/sidebar.rs), [desk](desk.md)).
+- **Activity AB** · Screen classification with per-agent [manifests](../src/detect/manifests) separates working, ready and blocked panes; `kovan report AGENT STATE` lets a wrapper publish a state ([architecture](architecture.md#how-a-state-is-detected)).
+- **Attention AB** · `kovan next` focuses the next blocked or done pane; `kovan inbox` lists attention items; the sidebar `a` key filters to attention.
+- **Organization AB** · `kovan task %ID TITLE`, `kovan lane` and `kovan board` attach named work to panes; `--groups FILE` groups workspaces ([tests](../tests/groups.rs)).
+- **Handoff AB** · `kovan handoff %FROM %TO --note`, `accept`, `cancel` and `kovan transfer` pass work explicitly; `kovan history` reads the journal even after shutdown ([journal](../src/mux/journal.rs)).
+- **Review AB** · `kovan review` and `--staged` read local diffs; `--pr N` and `--prs` read GitHub pull requests through `gh` ([review](../src/review.rs)). KOVAN does not create pull requests.
+- **Automation AB** · `kovan list` prints JSON; `kovan wait %ID --until STATE --timeout-ms N --json` waits for a named state with a deadline ([wait](../src/mux/wait.rs)).
+- **Remote AB** · `kovan remote HOST` starts or resumes KOVAN over SSH. `kovan machines FILE` gives a live inventory and `kovan desk --machines FILE` puts local and SSH machines on one rail ([machine desk](machines.md), [machines source](../src/mux/machines.rs), [network test](../tests/network.py)).
+- **Continuity AB** · tmux sessions survive client disconnects. After a server restart, `kovan restore ID %TO` copies a recorded task into an empty pane from the journal, which lives outside tmux ([what persists](architecture.md#data-and-journals)). Pane layout, lanes and task titles are tmux pane options and are **not** recovered after a server restart.
+- **Interfaces A** · `kovan browse [URL]` opens an optional Linux WebKit window ([browser](../src/browser.py)). There is no mobile client, so Interfaces B is —.
 
-### tmux · 6
+The two-computer trial in [competition.md](competition.md#two-computer-trial) covered Linux only. macOS, host restart and a dropped link during typing remain untested.
 
-The [manual](https://github.com/tmux/tmux/blob/264e7494e6f23d155054c492d4eb662b1cee8988/tmux.1) documents splits, persistent sessions, named windows, formats and attachment. Sessions on a host reached through SSH qualify for remote access. Formats provide structured fields. We did not award a typed agent wait for a generic synchronization primitive. This is a multiplexer baseline and a component of KOVAN. The manual snapshot may contain changes after the 3.8a release bundled here.
+### tmux · 9
+
+Manual at [61b92c7](https://github.com/tmux/tmux/blob/61b92c7ce77c37fc5ef8bb5717cbcf3b72ac783c/tmux.1): splits, persistent sessions, named windows and sessions, formats and attach. [`monitor-bell`](https://github.com/tmux/tmux/blob/61b92c7ce77c37fc5ef8bb5717cbcf3b72ac783c/tmux.1#L6297-L6302) marks a window and the [`M-n` binding](https://github.com/tmux/tmux/blob/61b92c7ce77c37fc5ef8bb5717cbcf3b72ac783c/tmux.1#L396-L397) moves to the next window with a bell or activity marker, which meets both Attention checks under the original wording. `choose-tree` is modal, but the [status line lists windows](https://github.com/tmux/tmux/blob/037105eafd2b63b05a108277d377048188c710aa/tmux.1#L8385-L8410) while you type, and with mouse mode on a click there [selects a window](https://github.com/tmux/tmux/blob/037105eafd2b63b05a108277d377048188c710aa/key-bindings.c#L533), which meets Terminal B. The bundled tmux core has the same `MouseDown1Status` binding. Formats give structured fields (Automation A); `wait-for` is a generic channel, not a named-state wait with a timeout. A session on an SSH host gives Remote A and survives a client disconnect (Continuity A); sessions do not survive a server restart without third-party plugins. tmux is a multiplexer baseline and a component of KOVAN.
 
 ### Herdr · 17
 
-[Workspaces and machines](https://github.com/herdrdev/herdr/blob/fc0f99a5c54e40e60270c4f91c20ebaef03bb924/README.md), [status and rollups](https://github.com/herdrdev/herdr/blob/fc0f99a5c54e40e60270c4f91c20ebaef03bb924/docs/next/website/src/content/docs/agents.mdx), [prompts, notifications and timed waits](https://github.com/herdrdev/herdr/blob/fc0f99a5c54e40e60270c4f91c20ebaef03bb924/docs/next/website/src/content/docs/cli-reference.mdx) and [restart behavior](https://github.com/herdrdev/herdr/blob/fc0f99a5c54e40e60270c4f91c20ebaef03bb924/docs/next/website/src/content/docs/session-state.mdx) support the terminal, handoff and continuity checks. A prompt can be delivered directly to another agent. Resume depends on the integration. The [Herdr app](https://herdr.dev/) also documents phone input. That earns B for interfaces across the product family. It was not tested on the TUI release. The selected evidence does not establish the review checks or interface A.
+Repository head [fc0f99a](https://github.com/herdrdev/herdr/blob/fc0f99a5c54e40e60270c4f91c20ebaef03bb924/README.md) is unchanged since the 14 December review. The README documents working, blocked and idle states, several SSH machines in one window with independent reconnects, and layout restore after a server or machine restart. The [CLI reference](https://github.com/herdrdev/herdr/blob/fc0f99a5c54e40e60270c4f91c20ebaef03bb924/docs/next/website/src/content/docs/cli-reference.mdx#L345-L361) documents `agent prompt` to another agent and `agent wait --until STATUS --timeout MS`. The [Herdr product page](https://herdr.dev/) documents an iPhone, iPad and Android app that can answer an agent, which earns Interfaces B. We found no first-party web UI or integrated browser (Interfaces A) and no diff or pull request review (Review).
 
 ### Orca · 20
 
-[Product surfaces](https://github.com/stablyai/orca/blob/c27a3a90d3d3fbb09eb4e81da0b15974b8a5bf29/README.md) include splits, source review, browser tools, mobile and remote work. [Agent sessions](https://github.com/stablyai/orca/blob/c27a3a90d3d3fbb09eb4e81da0b15974b8a5bf29/docs/site/content/docs/model/agents-sessions.mdx) document distinct states and process restart. [Orchestration](https://github.com/stablyai/orca/blob/c27a3a90d3d3fbb09eb4e81da0b15974b8a5bf29/docs/site/content/docs/cli/orchestration.mdx) covers dispatch, results and bounded conditions. The [restore guide](https://github.com/stablyai/orca/blob/c27a3a90d3d3fbb09eb4e81da0b15974b8a5bf29/docs/site/content/docs/model/session-restore.mdx) confirms persisted layout and scrollback after host restart, even when the original processes are gone. The score does not require enabling an experimental board.
+Repository head [0dd0820](https://github.com/stablyai/orca/blob/0dd082039d4cfe3f0daa69ac236a1fe890c05e61/README.md) documents split panes for agents, terminals, browsers and diffs, diff annotation, drafting commits and pull requests, SSH hosts and a Remote Orca Server, a built-in browser and iOS and Android apps. [Orchestration](https://github.com/stablyai/orca/blob/0dd082039d4cfe3f0daa69ac236a1fe890c05e61/docs/site/content/docs/cli/orchestration.mdx) covers dispatch, results and bounded waits. [Session restore](https://github.com/stablyai/orca/blob/0dd082039d4cfe3f0daa69ac236a1fe890c05e61/docs/site/content/docs/model/session-restore.mdx) restores worktrees, splits, scrollback and the focused tab after a restart, and keeps agent processes running across an app quit; a host reboot ends the processes but the layout returns. [Mobile](https://github.com/stablyai/orca/blob/0dd082039d4cfe3f0daa69ac236a1fe890c05e61/docs/site/content/docs/mobile.mdx) and [commit and push](https://github.com/stablyai/orca/blob/0dd082039d4cfe3f0daa69ac236a1fe890c05e61/docs/site/content/docs/review/commit-push.mdx) support Interfaces B and Review B.
 
-### cmux · 18
+### cmux · 19
 
-The [desktop project](https://github.com/manaflow-ai/cmux/blob/3d53e67c614f38d6ef05c85fd2538ce1c2912b3c/README.md) covers notifications, saved sessions, browser tabs and an iPhone beta. The separate TUI documents [named terminals, states and waits](https://github.com/manaflow-ai/cmux/blob/3d53e67c614f38d6ef05c85fd2538ce1c2912b3c/cmux-tui/spec/cli.md), [agent hooks](https://github.com/manaflow-ai/cmux/blob/3d53e67c614f38d6ef05c85fd2538ce1c2912b3c/cmux-tui/docs/agent-hooks.md) and [machines](https://github.com/manaflow-ai/cmux/blob/3d53e67c614f38d6ef05c85fd2538ce1c2912b3c/cmux-tui/docs/machines.md). The column combines those surfaces. The [desktop diff viewer](https://github.com/manaflow-ai/cmux/blob/3d53e67c614f38d6ef05c85fd2538ce1c2912b3c/CLI/CMUXCLI+TypedDiffViewer.swift#L118-L121) explicitly handles staged and unstaged changes. A [linked PR status](https://github.com/manaflow-ai/cmux/blob/3d53e67c614f38d6ef05c85fd2538ce1c2912b3c/CLI/CMUXCLI+PullRequest.swift) alone does not establish PR review or creation. We credited retained context without assuming a dedicated task-transfer workflow.
+Repository head [11a8b26](https://github.com/manaflow-ai/cmux/blob/11a8b26ee1eabcaa9f9c0e628cc40e70cfc9c8ac/README.md) (macOS desktop plus a separate TUI) documents notification rings and a notification panel, vertical tabs, splits, an in-app browser, `cmux ssh`, cloud machines, session restore and an [iOS beta](https://github.com/manaflow-ai/cmux/blob/11a8b26ee1eabcaa9f9c0e628cc40e70cfc9c8ac/README.md#is-there-an-ios-app) on TestFlight. [`cmux agent message` and `cmux agent inbox`](https://github.com/manaflow-ai/cmux/blob/11a8b26ee1eabcaa9f9c0e628cc40e70cfc9c8ac/CLI/CMUXCLI%2BAgentMessages.swift#L3-L32) deliver task text to another agent through its hooks (Handoff A). The [diff viewer](https://github.com/manaflow-ai/cmux/blob/11a8b26ee1eabcaa9f9c0e628cc40e70cfc9c8ac/CLI/CMUXCLI%2BTypedDiffViewer.swift#L118-L121) handles staged and unstaged changes (Review A). [`cmux pr`](https://github.com/manaflow-ai/cmux/blob/11a8b26ee1eabcaa9f9c0e628cc40e70cfc9c8ac/CLI/CMUXCLI%2BPullRequest.swift#L4-L30) links an existing pull request to the sidebar; creation and review stay with `gh`, so Review B is not met. The TUI documents [named terminals, states and waits](https://github.com/manaflow-ai/cmux/blob/11a8b26ee1eabcaa9f9c0e628cc40e70cfc9c8ac/cmux-tui/spec/cli.md), [agent hooks](https://github.com/manaflow-ai/cmux/blob/11a8b26ee1eabcaa9f9c0e628cc40e70cfc9c8ac/cmux-tui/docs/agent-hooks.md) and [machines](https://github.com/manaflow-ai/cmux/blob/11a8b26ee1eabcaa9f9c0e628cc40e70cfc9c8ac/cmux-tui/docs/machines.md). The column combines the desktop and TUI.
 
-### T3 Code · 19
+### T3 Code · 20
 
-[Thread organization](https://github.com/pingdotgg/t3code/blob/349fb6fb16e912613cc789b375b16a283e10d3db/docs/user/thread-sidebar.md), [delegation](https://github.com/pingdotgg/t3code/blob/349fb6fb16e912613cc789b375b16a283e10d3db/docs/user/subagents.md), [source control](https://github.com/pingdotgg/t3code/blob/349fb6fb16e912613cc789b375b16a283e10d3db/docs/user/source-control.md) and [remote access](https://github.com/pingdotgg/t3code/blob/349fb6fb16e912613cc789b375b16a283e10d3db/docs/user/remote-access.md) cover coordinated work across linked environments and mobile clients. Thread groups are opt-in. The [terminal guide](https://github.com/pingdotgg/t3code/blob/349fb6fb16e912613cc789b375b16a283e10d3db/docs/user/terminal.md) establishes reconnectable integrated terminals. The [web terminal drawer](https://github.com/pingdotgg/t3code/blob/349fb6fb16e912613cc789b375b16a283e10d3db/apps/web/src/components/ThreadTerminalDrawer.tsx#L2065-L2078) provides separate split controls. The [CLI](https://github.com/pingdotgg/t3code/blob/349fb6fb16e912613cc789b375b16a283e10d3db/docs/user/cli.md) offers structured thread operations. The reviewed [thread send command](https://github.com/pingdotgg/t3code/blob/349fb6fb16e912613cc789b375b16a283e10d3db/apps/server/src/cli/thread.ts#L708-L764) uses internal time slices. Its interface did not establish a user-selected typed condition with an explicit overall deadline.
+Repository head [b99374d](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/README.md) documents desktop, web and iOS and Android clients on one server, and remote machines over LAN, Tailscale or T3 Connect. [Thread organization](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/docs/user/thread-sidebar.md), [delegation](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/docs/user/subagents.md), [source control](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/docs/user/source-control.md) (review and merge pull requests), [remote access](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/docs/user/remote-access.md) and [terminals](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/docs/user/terminal.md) with scrollback across reconnects cover the other categories. The [terminal drawer](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/apps/web/src/components/ThreadTerminalDrawer.tsx) provides splits. The [`t3_thread_wait` tool](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/apps/server/src/mcp/toolkits/orchestrator/tools.ts#L304-L317) takes a [timeout and `untilDelegatedWorkSettled` / `untilOutput` conditions](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/packages/contracts/src/orchestratorMcp.ts#L653-L686), which earns Automation B. The wait timeout is capped at 45 seconds per call.
+
+## Where KOVAN leads and where it trails
+
+**Where KOVAN is strong**
+
+- It ties the full-coverage tools on every desktop check: 19 of 19 in the desktop view, with Orca and T3 Code.
+- It is the only tool in the table that runs inside tmux with the user's existing terminal and shell, as a single Rust binary with its own bundled tmux core and no hosted account.
+- Its handoff is an explicit, recorded, acceptable and cancellable transfer, with a journal that survives the tmux server ([flow](flow.md)).
+- It is scriptable end to end from a shell: JSON listing, timed waits, inbox, handoff and history.
+
+These are design differences, not measured leads. We have not run matched speed or reliability trials against any other tool, so **KOVAN does not lead any product in this table**.
+
+**Where KOVAN trails**
+
+- **Mobile client.** The only missing check (Interfaces B). Orca and T3 Code ship store apps, Herdr has a phone app, cmux has an iOS beta.
+- **Restart recovery depth.** KOVAN's Continuity B rests on restoring a recorded task title into an empty pane. Herdr and Orca restore the whole layout and scrollback; Orca keeps agents alive across an app quit. KOVAN loses pane layout, lanes and task titles when the tmux server dies.
+- **Pull request creation.** KOVAN reads pull requests; Orca drafts them and T3 Code opens, reviews and merges them.
+- **Agent launch.** In the [launch check outside the score](competition.md#can-i-start-an-agent-with-a-task), cmux starts an agent with an initial prompt in one TUI command and T3 Code starts a thread with a message. Herdr launches into a prepared shell pane and Orca starts a worker from an existing task. KOVAN's `start` opens a workspace; starting the agent and giving it the task are separate steps for the operator ([backlog](BACKLOG.md)).
+- **Distribution.** KOVAN is built from source (`cargo` and `make install`). The others offer installers, Homebrew, AppImage or app stores.
+- **Platforms and field evidence.** KOVAN's machine desk is proven on two Linux computers; macOS and failure during typing are untested. The integrated browser is Linux only.
+
+## Roadmap to lead
+
+A perfect coverage score can only tie Orca and T3 Code. To lead, KOVAN needs the missing check, deeper versions of the thin ones, and a published timing win under the [matched trial protocol](competition.md#how-to-measure-a-lead).
+
+1. **Mobile client (Interfaces B).** Pair a phone with a host, show the request and its source, reply once and verify it on the intended pane, with disconnect, reconnect and cancel tested on a physical device. A static HTML report does not qualify.
+2. **Crash restore of layout and task titles.** Persist windows, splits, working directories, lanes and task titles outside tmux and rebuild them after a server or host restart, offering (never forcing) agent resume.
+3. **One-key agent launch.** A key or `kovan` command that starts a named agent kind in a new pane, waits until it is ready and registers its name and task, with a timeout and a clear failure.
+4. **Prebuilt packages.** Signed release binaries for Linux and macOS, plus at least one package manager, with the bundled tmux included and checksums published.
+5. **Multi-machine management.** Move from inventory and switching to running and supervising delegated work on another machine from the same rail, with macOS hosts, host restart and a dropped link tested.
+6. **Pull request creation and comments.** Open a pull request from a reviewed diff and send review comments back to the authoring agent.
+7. **Measured lead.** Run the matched trials for attention latency, machine switching and recovery against at least one full-coverage peer, and publish counts, medians, p95 and failures.
 
 ## Verification boundaries
 
-We ran KOVAN on Linux with a GNOME Terminal demo and private tmux sessions. In separate checks we exercised Herdr 0.9.5 offline screen classification, cmux TUI notification creation and retrieval, Orca 1.4.309 CLI schema discovery and T3 Code 0.1.16 CLI discovery. The T3 server could not finish setup in our link-restricted test environment. We did not test a physical phone, external SSH host or macOS desktop, or run other projects' full test suites. Documentation snapshots can be newer than tested binaries.
+KOVAN was exercised on Linux with private tmux sessions; competitors were scored from documentation and source, not by running them for this snapshot. Earlier binary checks of Herdr 0.9.5, cmux TUI, Orca 1.4.309 and T3 Code 0.1.16 are described in the [desktop comparison](competition.md). We did not test a physical phone, macOS desktop or other projects' test suites. Documentation can describe features newer than any released binary.
 
-For corrections, open an issue with the product, version, check letter, a first-party reference and the shortest reproduction. Keep comparisons independent of the [source inventory](../THIRD_PARTY.md).
-
-## What would change the result?
-
-The following are proposed acceptance checks for future work. Neither earns a point today.
-
-- **Live host management.** Open two explicitly configured hosts and one local session in the same navigator. Give them identical pane IDs. Disconnect one host and confirm the other two remain usable. Reconnect and verify that selecting a row reaches the intended host without creating a duplicate session.
-- **Mobile interaction.** On a physical phone, open a real request from a paired test host, identify its source, reply once and verify the result on the intended terminal. Check disconnect, reconnection and cancellation. A static HTML report cannot satisfy this check.
-
-After coverage reaches parity, compare task completion time, wrong-target actions, missed requests and recovery after disconnect under the same workload. Measure each separately and publish the number of attempts, failures and skipped scenarios. A full coverage count alone cannot establish a better user experience.
+For corrections, open an issue with the product, version, check letter, a first-party reference and the shortest reproduction. Comparisons are separate from the [source inventory](../THIRD_PARTY.md).

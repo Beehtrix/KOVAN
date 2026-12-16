@@ -1,0 +1,169 @@
+{
+  "date": "2026-12-15",
+  "method": "10 categories x 2 checks; AB=2, A or B=1, —=0; see docs/comparison.md#method",
+  "kovan_version": "0.9.0-alpha.2",
+  "max": 20,
+  "tools": [
+    "KOVAN 0.9",
+    "tmux",
+    "Herdr",
+    "Orca",
+    "cmux",
+    "T3 Code"
+  ],
+  "categories": [
+    "Terminal",
+    "Activity",
+    "Attention",
+    "Organization",
+    "Handoff",
+    "Review",
+    "Automation",
+    "Remote",
+    "Continuity",
+    "Interfaces"
+  ],
+  "matrix": {
+    "KOVAN 0.9": {
+      "Terminal": "AB",
+      "Activity": "AB",
+      "Attention": "AB",
+      "Organization": "AB",
+      "Handoff": "AB",
+      "Review": "AB",
+      "Automation": "AB",
+      "Remote": "AB",
+      "Continuity": "AB",
+      "Interfaces": "A"
+    },
+    "tmux": {
+      "Terminal": "AB",
+      "Activity": "—",
+      "Attention": "AB",
+      "Organization": "AB",
+      "Handoff": "—",
+      "Review": "—",
+      "Automation": "A",
+      "Remote": "A",
+      "Continuity": "A",
+      "Interfaces": "—"
+    },
+    "Herdr": {
+      "Terminal": "AB",
+      "Activity": "AB",
+      "Attention": "AB",
+      "Organization": "AB",
+      "Handoff": "AB",
+      "Review": "—",
+      "Automation": "AB",
+      "Remote": "AB",
+      "Continuity": "AB",
+      "Interfaces": "B"
+    },
+    "Orca": {
+      "Terminal": "AB",
+      "Activity": "AB",
+      "Attention": "AB",
+      "Organization": "AB",
+      "Handoff": "AB",
+      "Review": "AB",
+      "Automation": "AB",
+      "Remote": "AB",
+      "Continuity": "AB",
+      "Interfaces": "AB"
+    },
+    "cmux": {
+      "Terminal": "AB",
+      "Activity": "AB",
+      "Attention": "AB",
+      "Organization": "AB",
+      "Handoff": "AB",
+      "Review": "A",
+      "Automation": "AB",
+      "Remote": "AB",
+      "Continuity": "AB",
+      "Interfaces": "AB"
+    },
+    "T3 Code": {
+      "Terminal": "AB",
+      "Activity": "AB",
+      "Attention": "AB",
+      "Organization": "AB",
+      "Handoff": "AB",
+      "Review": "AB",
+      "Automation": "AB",
+      "Remote": "AB",
+      "Continuity": "AB",
+      "Interfaces": "AB"
+    }
+  },
+  "totals": {
+    "KOVAN 0.9": 19,
+    "tmux": 9,
+    "Herdr": 17,
+    "Orca": 20,
+    "cmux": 19,
+    "T3 Code": 20
+  },
+  "desktop_totals_19": {
+    "KOVAN 0.9": 19,
+    "tmux": 9,
+    "Herdr": 16,
+    "Orca": 19,
+    "cmux": 18,
+    "T3 Code": 19
+  },
+  "previous_totals_20261214": {
+    "KOVAN 0.9": 18,
+    "tmux": 6,
+    "Herdr": 17,
+    "Orca": 20,
+    "cmux": 18,
+    "T3 Code": 19
+  },
+  "changes_vs_20261214": [
+    {
+      "tool": "KOVAN 0.9",
+      "category": "Remote",
+      "from": "A",
+      "to": "AB"
+    },
+    {
+      "tool": "tmux",
+      "category": "Attention",
+      "from": "—",
+      "to": "AB"
+    },
+    {
+      "tool": "tmux",
+      "category": "Terminal",
+      "from": "A",
+      "to": "AB"
+    },
+    {
+      "tool": "cmux",
+      "category": "Handoff",
+      "from": "B",
+      "to": "AB"
+    },
+    {
+      "tool": "T3 Code",
+      "category": "Automation",
+      "from": "A",
+      "to": "AB"
+    }
+  ],
+  "sources": {
+    "tmux": "https://github.com/tmux/tmux/tree/61b92c7ce77c37fc5ef8bb5717cbcf3b72ac783c",
+    "Herdr": "https://github.com/herdrdev/herdr/tree/fc0f99a5c54e40e60270c4f91c20ebaef03bb924",
+    "Orca": "https://github.com/stablyai/orca/tree/0dd082039d4cfe3f0daa69ac236a1fe890c05e61",
+    "cmux": "https://github.com/manaflow-ai/cmux/tree/11a8b26ee1eabcaa9f9c0e628cc40e70cfc9c8ac",
+    "T3 Code": "https://github.com/pingdotgg/t3code/tree/b99374db6e923f5a3bc1672561295aa01d4d36e3",
+    "KOVAN 0.9": "docs/comparison.md#kovan-09--19"
+  },
+  "desktop_view": {
+    "excludes": "Interfaces B (mobile client)",
+    "max": 19,
+    "evidence": "docs/competition.md#evidence-matrix"
+  }
+}

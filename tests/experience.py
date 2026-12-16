@@ -26,6 +26,7 @@ def main():
     env = os.environ.copy()
     env.pop("TMUX", None)
     env.pop("TMUX_PANE", None)
+    env["SSH_CONNECTION"] = "inherited"
     binary = Path(env.get("KOVAN_BIN", "target/debug/kovan")).resolve(strict=True)
     # Keep the Unix socket short on both macOS and Linux. mkdtemp creates mode 0700.
     socket = Path(tempfile.mkdtemp(prefix="kovan-ui-", dir="/tmp")) / "test.sock"
@@ -133,21 +134,37 @@ def main():
         assert capture(second) == "second-sentinel"
         assert next(row for row in inventory() if row["id"] == second)["state"] == "working"
 
+        assert tmux("display-message", "-pt", side, "#{pane_width}") == "26"
+        assert "▌pick" in screen() and "▸focus" in screen()
+        key("+")
+        wait_for("native zoom hint", screen, lambda s: "Ctrl+0" in s)
         key("?")
-        wait_for("help", screen, lambda s: "KEYS" in s and "Focus pane" in s)
+        wait_for("help", screen, lambda s: "KEYS" in s and "Focus pane" in s and "Zoom / reset" in s)
         key("Escape")
         wait_for("normal view", screen, lambda s: "Orchid" in s and "Saffron" in s)
         key("-l", "/Saff")
         wait_for("filtered list", screen, lambda s: "Saffron" in s and "Orchid" not in s)
-        key("Enter")  # Accept the filter.
-        assert focused() == origin
-        key("Enter")  # Focus the selected row.
+        key("Enter")  # A single key opens the selected result.
         wait_for("destination focus", focused, lambda current: current == target)
+        key("Escape")
+
+        def on_row(name):
+            return lambda frame: any("▌▸" in row and name in row for row in frame.splitlines())
+
+        wait_for("selected Saffron", screen, on_row("Saffron"))
+        tmux("select-window", "-t", first_window)
+        wait_for("external focus follows Orchid", screen, on_row("Orchid"))
+        # SGR left click on the second agent row in this private sidebar.
+        view = screen().splitlines()
+        line = next(y for y, row in enumerate(view, 1) if "Saffron" in row)
+        key("-l", f"\x1b[<0;3;{line}M")
+        wait_for("clicked Saffron", focused, lambda current: current == target)
+        wait_for("click and focus agree", screen, on_row("Saffron"))
         key("q")
         wait_for("original windows and processes", identities, lambda panes: panes == before)
         assert focused() == target
         assert capture(first) == "first-sentinel" and capture(second) == "second-sentinel"
-        print("PASS  two windows, label isolation, OSC 2, help, search, Enter, focus, clean exit and no stray input")
+        print("PASS  two windows, label isolation, OSC 2, SSH zoom hint, help, one Enter, external focus, click, clean exit and no stray input")
     finally:
         run("tmux", "-S", str(socket), "kill-session", "-t", "=" + session)
 

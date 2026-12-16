@@ -1,112 +1,596 @@
 [KOVAN](../README.md) / [Documentation](../README.md#documentation)
 
-# CLI and JSON reference
+# CLI reference
 
-Run `kovan --help` for the installed command set and `kovan --version` for the executable version. The shared commands below apply to 0.7 and 0.8. The [machine commands](machines.md) require the 0.8 candidate. Brackets indicate optional arguments. Use a real value wherever an example shows an uppercase placeholder.
+This page covers every verb that `kovan --help` lists for 0.9.0-alpha.2, the subcommand help screens (`kovan flow --help`, `kovan inbox --help`, `kovan review --help`) and the internal verbs KOVAN starts for itself. Field-by-field JSON schemas are in [json-api.md](json-api.md). How the processes fit together is in [architecture.md](architecture.md).
 
-## Address a server and session
+Notation: brackets mark optional parts and `A | B` means one of the two. Uppercase words are placeholders. `%ID` is a tmux pane ID such as `%5`.
+
+<!-- Dispatcher: src/mux.rs:773-987. Top-level help text: src/mux.rs:25-61. -->
+
+## Global form
 
 ```text
-kovan [-L NAME | -S SOCKET] [-t SESSION] COMMAND
+kovan [-L NAME | -S SOCKET] [-t SESSION] VERB [ARGS...]
 ```
 
-Put the socket before the session and both before the command. Use `-L` for a named server or `-S` for a socket path. Use the exact session name with `-t`. Session names accepted by KOVAN have 1–48 ASCII letters, digits, underscores or hyphens and cannot start with a hyphen. Pane IDs such as `%5` are scoped to one server. Always look them up again after restarting.
+The order is fixed: the server selector comes first, then `-t`, then the verb. An option placed anywhere else is read as an ordinary argument and usually ends in the usage error.
 
-| Context | Example |
+| Option | Meaning |
 | --- | --- |
-| Current tmux session | `kovan list` |
-| Managed workspace from a second shell | `kovan -L kovan -t studio list` |
-| Demo | `kovan -L kovan-demo -t demo inbox` |
-| All sessions on one server | `kovan -L default inbox --all --json` |
+| `-L NAME` | Use the named tmux server `NAME` through KOVAN's bundled tmux core. |
+| `-S SOCKET` | Use the tmux server at socket path `SOCKET`. The path must be absolute, its directory must belong to you without group or other write access, and an existing socket must be owned by you. A path that does not exist yet is accepted (first start, offline `history`). |
+| `-t SESSION` | Select one session by its exact name. Accepted only before `list`, `open`, `next`, `desk`, `board`, `task`, `lane`, `wait`, `inbox`, `handoff`, `accept`, `cancel`, `restore` and `history`. Any other verb fails with `this command does not take -t SESSION`. |
 
-Use `-t` with list, open, next, desk, board, task, lane, wait, inbox, handoff, accept, cancel, restore or history. History filters by the stored name. Use the session argument of start or remote for those commands.
+Session names, host labels, project names, worker names, skills, task IDs and request IDs share one rule: 1–48 ASCII letters, digits, `_` or `-`, not starting with `-`. <!-- src/mux.rs:398-410 -->
+
+How `-t` is resolved: for `wait` and `history` KOVAN targets the exact name (`=NAME:`) without a lookup. For every other verb it lists the sessions on the selected server and fails with `target session not found` when no session has that exact name. <!-- src/mux.rs:822-837 -->
+
+Without `-L` or `-S`, a command run inside tmux anchors to the calling pane (`$TMUX_PANE`). Outside tmux it talks to the tmux core's default server. <!-- src/mux.rs:779-787 -->
+
+KOVAN never looks up `tmux` on `PATH`. Every query runs the core with `-u`, so tmux output is UTF-8 regardless of the locale. It runs the tmux core installed beside the executable (`../lib/kovan/tmux` for an installed `bin/kovan`, otherwise `core/tmux` next to or above the executable). <!-- src/main.rs:19-38 -->
+
+### Exit status
+
+| Status | Meaning |
+| ---: | --- |
+| 0 | Success. |
+| 1 | Any error. The message goes to stderr as `kovan: MESSAGE`. An unknown verb or wrong argument shape prints the full help to stderr. <!-- src/main.rs:11-16, src/mux.rs:984 --> |
+| 124 | `wait` only: the time budget ran out before a requested state was observed. <!-- src/mux/wait.rs:241 --> |
+
+Some commands print a complete report *and then* exit 1 to signal that the report is partial: `inbox` (incomplete), `machines` (a machine unavailable) and `fleet` (an incomplete snapshot). Always read the exit status before trusting the payload.
+
+Every tmux query has a hard 3-second deadline. A slow server makes the command fail with `tmux client timed out`. <!-- src/mux.rs:95-149 -->
+
+## Command index
+
+| Verb | Purpose | Machine-readable output |
+| --- | --- | --- |
+| *(none)* | Home outside tmux, sidebar inside tmux | — |
+| `home` | Workspace picker | `home --groups FILE --json` |
+| `desk` | Monitor without attaching. Use `--interactive` on personal servers for a live terminal | — |
+| `desk --machines` | Rail across configured machines | — |
+| `start`, `demo` | Create or resume a managed session | — |
+| `open`, `next` | Add a sidebar, focus the next pane needing attention | — |
+| `list` | Panes of one session | always JSON |
+| `classify` | Classify a screen read from stdin | always JSON |
+| `report` | Publish a 30-second status for the calling pane | — |
+| `board`, `task`, `lane` | Local task board and pane metadata | — |
+| `wait` | Wait for a pane state | `--json` |
+| `inbox` | Attention items and pending handoffs (`--stale` for handoffs pending four hours or more) | `--json` |
+| `handoff`, `accept`, `cancel`, `restore`, `history` | Local handoff journal | `--json` |
+| `fleet` | Combine saved inbox snapshots | text or `--html` |
+| `machines`, `roster` | Live inventory of configured machines, optional roster (`--local` adds unregistered local agent windows) | `--json` |
+| `transfer` | Propose a task across machines | always JSON |
+| `flow` | Personal task queue | JSON (except `desk`, `watch`, `serve`) |
+| `review`, `browse`, `remote` | Optional git/GitHub, WebKit and SSH helpers | — |
+| `--version`, `-V`, `--help`, `-h`, `help` | Version and help | — |
+
+---
 
 ## Sessions and navigation
 
-| Command | Behavior |
-| --- | --- |
-| `kovan` | Open Home outside tmux or a sidebar inside it |
-| `home [--groups FILE]` | Browse available workspaces and preview their panes |
-| `home --groups FILE --json` | Print the grouped inventory once |
-| `desk [--groups FILE]` | Keep the navigator beside the live client |
-| `start [--detach] [NAME]` | Start or resume a session, default name main |
-| `demo [--detach]` | Start local examples on a dedicated server |
-| `open` | Add a sidebar to the targeted window if needed |
-| `next` | Focus another blocked pane, falling back to a finished pane |
-| `list` | Return non-sidebar panes as an array |
-| `inbox [--all] [--json]` | Return attention items and counts. Choose either `--all` or `-t SESSION` |
+### `kovan` (no verb)
 
-List rows contain `id`, `name`, `window`, `agent`, `state`, `detail`, `active`, `task` and `lane`. The agent can be null. Detail explains a classification. Do not parse its wording as a stable state. The stored lane can be empty when the board is computing placement.
-
-Inbox JSON contains `captured_ms` (Unix milliseconds), `scope`, `sessions`, `items`, `errors`, `complete`, `working`, `idle` and `unknown`. Pane items have a window, name and active flag. Handoff items have from, to and stage fields. Check the item kind before using an ID. Errors can coexist with useful rows. Incomplete reads return nonzero.
-
-## Wait and report
-
-```sh
-kovan -L kovan -t studio wait %5 --until blocked,done --timeout-ms 30000 --json
+```text
+kovan
+kovan -L NAME | -S SOCKET
 ```
 
-Valid wait states are `working`, `blocked`, `idle`, `done` and `down`. Supply a comma-separated list without duplicates. The default budget is 30 seconds. A zero budget expires immediately. A retained exit can match down. A vanished pane is an error. Unknown cannot satisfy a wait. The command observes a current state and can miss short-lived transitions between polls.
+- Inside tmux (with `$TMUX_PANE` set and no `-L`/`-S`): same as `open`.
+- Outside tmux, no server option: same as `home`.
+- With `-L` or `-S` and no verb: same as `start` (session `main`, attached).
 
-| Exit | Interpretation |
-| ---: | --- |
-| 0 | A requested state matched |
-| 124 | Deadline expired or a tmux client timed out |
-| 1 | Invalid input, missing target, identity change or another command error |
+<!-- src/mux.rs:842-843, 873 -->
 
-On a match or timeout, JSON includes `id`, `state`, `matched`, `timed_out` and `elapsed_ms`. Errors may have only stderr. Read the exit status before consuming the payload.
+Example: `kovan`
+
+### `home`
+
+```text
+kovan home
+kovan [-L NAME | -S SOCKET] home --groups FILE [--json]
+```
+
+An interactive picker of local sessions and panes with previews. Home opens a monitor for shared servers at any width. The `kovan` and `kovan-demo` servers open directly for typing unless an activity feed manages their socket.
+
+`--groups FILE` is a TOML file of at most 256 KiB:
+
+```toml
+[[group]]
+name = "Docs"          # distinct, non-empty, no control characters
+session = "studio"     # exact tmux session name
+windows = ["docs"]     # optional; window names in display order
+```
+
+Panes not claimed by a group are listed afterwards under their session name. <!-- src/mux/home.rs:1053-1141 -->
+
+`--json` prints the grouped inventory once and exits: an array of `{group, session, panes, unavailable}` where each pane uses the `list` schema. The flag must come last.
+
+Example: `kovan home --groups workspaces.toml --json`
+
+### `desk`
+
+```text
+kovan [-L NAME | -S SOCKET] [-t SESSION] desk [--groups FILE]
+kovan [-L NAME | -S SOCKET] [-t SESSION] desk --interactive [--groups FILE]
+kovan -S SOCKET desk --groups FILE --monitor
+```
+
+Run outside tmux. The default source is the `default` server. With `-t`, the chosen session supplies the starting pane for interactive mode.
+
+- **Default monitor.** No client attaches to the source. Search with **/** and exit with **q**. **Enter** never sends input.
+- **Interactive layout.** Allow at least 60 columns. **F9** focuses the rail and **F10** returns to the terminal.
+- **`--interactive`** attaches a normal read-write client, still with `ignore-size`. It is refused with `Managed desks are read-only. Use the authorized input client.` when an [activity feed](#activity-and-the-read-only-desk) manages the source socket. Use it only on a personal server.
+- **`--monitor`** needs `-S` and `--groups`, and always shows only the rail. It never attaches, needs no 60 columns and takes no desk lock.
+
+One desk per tmux server and user: a lock directory `$XDG_RUNTIME_DIR/kovan/desk-PID` (or `~/.cache/kovan/desk-PID`, where PID is the source server's PID) is held while a desk runs. A second desk fails with `A KOVAN desk is already open for this server`. <!-- src/mux/home/desk.rs:27-60, 87-120 -->
+
+Errors: `Run desk from a regular terminal outside tmux`, `Widen terminal to 60 columns for desk`, `No live pane. Start a shell first.`, `Exit copy mode first`, `A KOVAN desk is already open for this server`, `Managed desks are read-only. Use the authorized input client.`
+
+Example: `kovan -L kovan -t studio desk --groups workspaces.toml`
+
+### `desk --machines`
+
+```text
+kovan desk --machines FILE [--mesh]
+```
+
+One rail across the hosts in a [machines file](#machines). Run outside tmux without `-L`, `-S` or `-t` in a terminal at least 60 columns wide. `--mesh` appends the read-only [roster](#roster). Each `[[machine]]` entry defaults to monitoring. Set `input = true` only for a personal endpoint where you intend to type. Managed endpoints always refuse interactive joins.
+
+Example: `kovan desk --machines machines.toml --mesh`
+
+### `start`
+
+```text
+kovan [-L NAME | -S SOCKET] start [--detach] [NAME]
+```
+
+Creates or resumes session `NAME` (default `main`) and opens a sidebar in its first window.
+
+- Without a server option the session lives on the dedicated `kovan` server, started with an empty configuration (`-f /dev/null`). With `-L` or `-S` it uses that server and its normal configuration. <!-- src/mux.rs:552-570 -->
+- Refused inside tmux unless a server option is given (`already inside tmux; use kovan open in this window`).
+- Without `--detach` both stdin and stdout must be terminals. KOVAN then attaches to the session.
+- A name already used by a session that KOVAN did not create fails with `name already in use by an unmanaged session`. Resuming a managed session whose panes have all exited adds a new shell pane. <!-- src/mux.rs:639-718 -->
+
+Output with `--detach`: `KOVAN session NAME ready`.
+
+Example: `kovan start --detach studio`
+
+### `demo`
+
+```text
+kovan demo [--detach]
+kovan demo --help
+```
+
+Starts or repairs the offline demo session `demo` on the `kovan-demo` server: three example panes (`design-system`, `api-tests`, `release-notes`) with a sidebar in each window. No network access and no agent is started. <!-- src/mux.rs:880-881, src/mux/lifecycle.rs:8-12 -->
+
+Example: `kovan demo --detach`
+
+### `open`
+
+```text
+kovan [-L NAME | -S SOCKET] [-t SESSION] open
+```
+
+Adds a sidebar to the left of the current (or targeted) window unless one is already there. Outside tmux, either pass `-t` or use a server holding exactly one session. Otherwise it fails with `use -t SESSION or run kovan open inside tmux`. Concurrent launches are serialized by a lock under `$XDG_RUNTIME_DIR/kovan` (or `~/.cache/kovan`), with a 4-second wait. <!-- src/mux.rs:208-310 -->
+
+Example: `kovan -L kovan -t studio open`
+
+### `next`
+
+```text
+kovan [-L NAME | -S SOCKET] [-t SESSION] next
+```
+
+Focuses the next pane after the active one that is `blocked`. If there is none, it focuses the next pane that is `done`. Otherwise it prints `No other pane needs attention.` and exits 0. Focusing changes the selected pane and window. It never types into a pane. <!-- src/mux.rs:526-537 -->
+
+Example: `kovan next`
+
+### `list`
+
+```text
+kovan [-L NAME | -S SOCKET] [-t SESSION] list
+```
+
+Prints the non-sidebar panes of one session as one JSON array (there is no `--json` flag). Each element: `id`, `name`, `window`, `agent`, `state`, `detail`, `active`, `task`, `lane`, plus the activity fields `pane_state`, `codename`, `job_count`, `activity_status`, `activity_observed_at`, `state_source` and `state_reason`. See [json-api.md](json-api.md#list) and [Activity and the read-only desk](#activity-and-the-read-only-desk). <!-- src/mux.rs:63-76, 424-433, 930 -->
 
 ```sh
-kovan report codex working
-kovan report codex blocked
+$ kovan -L kovan -t studio list
+[{"pane_state":"unknown","codename":null,"job_count":null,"activity_status":"disabled","activity_observed_at":null,"state_source":"pane","state_reason":"unrecognized process","id":"%0","name":"bash %0","window":"0 work","agent":null,"state":"unknown","detail":"unrecognized process","active":true,"task":"","lane":""}]
+```
+
+### `classify`
+
+```text
+kovan classify --agent NAME [--title TITLE]
+```
+
+Reads a visible screen (UTF-8, at most 1 MiB) from stdin and prints `{"state": ..., "detail": ...}` using the bundled detection rules. `NAME` is an agent name or alias such as `claude`, `codex` or `gemini`. An unknown agent gives `unknown`/`unknown_agent`. The option order is fixed. <!-- src/mux.rs:919-928 -->
+
+```sh
+$ printf 'Allow command?\n' | kovan classify --agent codex
+{"detail":"live_strong_blocker","state":"blocked"}
+```
+
+### `report`
+
+```text
+kovan report AGENT STATE
 kovan report clear
-printf 'Allow command?\n' | kovan classify --agent codex
 ```
 
-Report from the calling pane. Valid signals are working, blocked, idle and done. They expire after 30 seconds. Classify accepts a UTF-8 screen of at most 1 MiB on stdin and an optional `--title TITLE` after `--agent NAME`. It prints a JSON object with state and detail.
+Run inside the pane being reported, without `-L`/`-S` (otherwise: `run this command in the relevant tmux pane`). `AGENT` must be a recognized agent name. `STATE` is `working`, `blocked`, `idle` or `done`. The report is stored on the pane as `@kovan-report` = `UNIX_MS/AGENT/STATE` and is honoured for 30 seconds. `clear` removes it. <!-- src/mux/lifecycle.rs:21-84 -->
 
-## Tasks and journal
+Example: `kovan report codex blocked`
 
-| Command | Effect |
+## Task board
+
+### `board`
+
+```text
+kovan [-L NAME | -S SOCKET] [-t SESSION] board [--print]
+```
+
+Interactive board with lanes todo, doing, review and done. Keys: arrows or **h**/**j**/**k**/**l** to select, **Enter** to focus the pane, **1**–**4** to pin a lane, **0** to return to automatic, **r** to refresh, **q** or **Esc** to quit. `--print`, or a non-terminal stdin or stdout, prints a plain-text summary instead. Automatic lanes: working → doing, blocked or down → review, done → done, everything else → todo. <!-- src/mux/tasks.rs:200-291, src/board.rs:79-102, 505-530 -->
+
+Example: `kovan board --print`
+
+### `task`
+
+```text
+kovan [-L NAME | -S SOCKET] [-t SESSION] task %ID TITLE
+kovan [-L NAME | -S SOCKET] [-t SESSION] task --clear %ID
+```
+
+Sets or removes the pane option `@kovan-task` on a live pane of the session. `TITLE`: 1–120 characters, no control characters. Surrounding whitespace is trimmed. <!-- src/mux/tasks.rs:241-272 -->
+
+Example: `kovan task %3 "Check the install guide"`
+
+### `lane`
+
+```text
+kovan [-L NAME | -S SOCKET] [-t SESSION] lane %ID todo|doing|review|done|auto
+```
+
+Pins the board lane (`@kovan-lane`). `auto` removes the pin. <!-- src/mux/tasks.rs:274-279 -->
+
+Example: `kovan lane %3 review`
+
+## Waiting and attention
+
+### `wait`
+
+```text
+kovan [-L NAME | -S SOCKET] [-t SESSION] wait %ID --until STATE[,STATE...] [--timeout-ms N] [--json]
+```
+
+Polls one pane every 100 ms until its state is one of the listed states. The flags after `%ID` may come in any order, but each only once. <!-- src/mux/wait.rs:8, 22-77 -->
+
+| Option | Meaning |
 | --- | --- |
-| `board [--print]` | Interactive board or text summary |
-| `task %ID TITLE` / `task --clear %ID` | Set a printable title of 1–120 characters or remove it |
-| `lane %ID LANE` | Choose todo, doing, review, done or auto |
-| `handoff %FROM %TO --note TEXT [--stage STAGE]` | Create a pending transfer with a printable note of 1–1000 characters |
-| `accept ID` | Apply the title to the bound, unassigned destination |
-| `cancel ID` | Close an open request without clearing any pane |
-| `history [ID]` | Read recorded handoffs, even offline |
-| `restore ID %TO` | Create a new linked record and apply a saved title to an empty pane |
+| `--until` | Required. Distinct comma-separated states from `idle`, `working`, `blocked`, `done`, `down`, `unknown`. |
+| `--timeout-ms N` | Budget in milliseconds, digits only, default 30000. `0` times out immediately. |
+| `--json` | Print a JSON object instead of text. |
 
-Append `--json` last to journal commands. Mutations print one record. History prints an array, even with an ID. Stages are discover, build (default), verify and decide. A proposed source task cannot end in a semicolon. The journal contains notes. Avoid publishing its output. See [recovery](troubleshooting.md#interrupted-handoff).
+The wait is pinned to the pane's server (PID, start time, session creation time), session, window, pane PID and, on Linux, the process start time. If the pane is replaced, respawned or moved, the wait fails with exit 1. A pane that exits while being watched counts as `down`. A match is confirmed by a second read before it is reported: the pane must keep the same identity, command, mode, title, window name, session name and output generation, and classify to the same state again. Changes shorter than a poll can be missed.
 
-## Machine endpoints
+The state is the combined state described in [Activity and the read-only desk](#activity-and-the-read-only-desk), so an active background job can make an idle-looking pane `working`, and an idle pane whose activity evidence is missing or stale reads `unknown`. An explicit `--until unknown` can match a live pane whose state cannot be confirmed. Never treat that match as permission to dispatch work. <!-- src/mux/wait.rs:79-216 -->
 
-| Command | Effect |
-| --- | --- |
-| `machines FILE [--json]` | Read configured endpoints concurrently. JSON includes a complete flag, machine status and full target keys |
-| `desk --machines FILE [--mesh]` | Keep a single rail across endpoints. Opt into an additional read-only roster with --mesh |
-| `roster [--json]` | Read an installed mesh-list without selecting a pane |
-| `transfer FILE FROM TO --id REQUEST --note TEXT [--stage STAGE]` | Propose a title and note across endpoints. Confirm delivery through the destination receipt |
+Scope: with `-t`, that session. Inside tmux without options, the calling pane's session. Otherwise, every session on the server.
 
-[Configuration, target syntax and recovery](machines.md)
-
-## Offline snapshots
+| Exit | Output |
+| ---: | --- |
+| 0 | Text `%ID STATE` on stdout, or the JSON object. |
+| 124 | Text `%ID timed out (last observation: STATE)` on stderr, or the JSON object on stdout. |
+| 1 | Bad arguments, missing pane, sidebar pane, replaced target. No JSON. |
 
 ```sh
-umask 077
-kovan -L kovan inbox --all --json > studio.json
-kovan -L default inbox --all --json > lab.json
-kovan fleet studio=studio.json lab=lab.json
-kovan fleet studio=studio.json lab=lab.json --html > overview.html
+$ kovan -L kovan -t studio wait %0 --until idle --timeout-ms 300 --json
+{"elapsed_ms":300,"id":"%0","matched":false,"state":"unknown","timed_out":true}
+$ echo $?
+124
 ```
 
-This example assumes both named servers exist. Alternatively, export on separate hosts and transfer the snapshots yourself. Inspect each export's exit status before combining. Use 1–64 distinct host labels following the session naming rules and regular files of at most 4 MiB each. Fleet cannot check the identity of the source. Age uses the exporting and reading clocks. Regenerate the HTML to refresh it. An incomplete snapshot makes the combined command return nonzero.
+### `inbox`
+
+```text
+kovan [-L NAME | -S SOCKET] [-t SESSION] inbox [--all] [--stale] [--json]
+kovan inbox --help
+```
+
+`kovan inbox --help` prints:
+
+```text
+kovan [-L NAME | -S SOCKET] [-t SESSION] inbox [--json] [--all]
+Show blocked panes, exited panes, pending handoffs and completed work.
+Use --all for every session on this socket, or -t SESSION for one session.
+Reading this report leaves focus, tasks and handoff acknowledgements unchanged.
+```
+
+Lists `blocked`, `down` and `done` panes plus open (`pending` or `assigning`) handoffs. Working, idle and unknown panes are only counted. Items are sorted blocked, down, pending, then done, then by session and pane number. Notes and classification details are never included. `--all` covers every session on the server and cannot be combined with `-t`. Each flag may appear once, in any order. <!-- src/mux/inbox.rs:7-10, 112-183, 319-361 -->
+
+Every handoff item carries its age (`age_ms`, from creation to capture) and `needs_review`, which is true at four hours or more. The text form appends `Hh Mm` and ` · review overdue`. `--stale` keeps only those overdue handoffs and drops every pane item, while the working, idle and unknown counts stay. The flag is advisory: KOVAN never cancels, accepts or deletes an old request. `kovan inbox --help` does not mention `--stale` yet. <!-- src/mux/inbox.rs:150-165, 236-252, 324-347 -->
+
+Exit 0 when complete. When a session, a pane snapshot or the journal could not be read, the report is still printed with `complete: false` (text: `INCOMPLETE` and `!` lines), then the command exits 1.
+
+```sh
+$ kovan -L kovan -t studio inbox
+KOVAN  INBOX   ·   studio   ·   1 item
+PENDING   studio  h1797375551939000001  %0 → %2  ·  verify  ·  0h 0m  ·  Write the CLI reference
+0 working   ·   0 idle   ·   3 unknown   ·   * active pane
+```
+
+### `fleet`
+
+```text
+kovan fleet HOST=FILE [HOST=FILE...] [--html]
+```
+
+Combines 1–64 saved `inbox --json` files offline. `HOST` follows the session-name rule and must be unique. `FILE` must be a regular file (not a link) of at most 4 MiB. `--html` (last) prints a self-contained page with a restrictive Content-Security-Policy. Age is computed from the snapshot's `captured_ms` and the local clock. Exit 1 when any snapshot has `complete: false`, after printing. <!-- src/mux/fleet.rs:35-147 -->
+
+```sh
+kovan -L kovan inbox --all --json > studio.json
+kovan fleet studio=studio.json
+```
+
+## Handoff journal
+
+These commands record task metadata in a private local journal. They never type into a pane. Accepting writes only the `@kovan-task` pane option. `--json`, when used, must be the **last** argument. Mutations print the one changed record. `history` prints an array. The text form prints `ID STATE STAGE SESSION FROM → TO TASK`, then the note on an indented second line. The state machine is described in [architecture.md](architecture.md#handoff-states). <!-- src/mux/journal.rs:250-282, 366-532 -->
+
+### `handoff`
+
+```text
+kovan [-L NAME | -S SOCKET] [-t SESSION] handoff %FROM %TO --note TEXT [--stage STAGE] [--json]
+```
+
+Creates a `pending` record that proposes the source pane's current task title for the destination pane.
+
+- `%FROM` and `%TO`: distinct live panes of the session, not in copy mode.
+- The source must have a task title (1–120 printable characters, not ending in `;`). The destination must have no task and no other open handoff.
+- `--note`: 1–1000 printable characters (no control or bidirectional-override characters).
+- `--stage`: `discover`, `build` (default), `verify` or `decide`.
+
+Example: `kovan -t studio handoff %0 %2 --note "Check flags" --stage verify --json`
+
+### `accept`
+
+```text
+kovan [-L NAME | -S SOCKET] [-t SESSION] accept ID [--json]
+```
+
+Writes the recorded title to the destination pane and closes the record as `accepted`, or `restored` for a record created by `restore`. Refused when the record is closed, when the destination pane, window, server or process changed, or when the pane already has a different title. The intent (`assigning`) is saved before the pane is written, so an interrupted accept can be repeated safely. <!-- src/mux/journal.rs:495-525 -->
+
+Example: `kovan -t studio accept h1797375551939000001`
+
+### `cancel`
+
+```text
+kovan [-L NAME | -S SOCKET] [-t SESSION] cancel ID [--json]
+```
+
+Marks an open (`pending` or `assigning`) record `cancelled`. No pane is changed. With `-L`, `-S` or `-t` the record must belong to that server and session (`wrong server or session`). Without them it works for any record, also after its server has exited. <!-- src/mux/journal.rs:473-484 -->
+
+Example: `kovan cancel h1797375551939000001`
+
+### `restore`
+
+```text
+kovan [-L NAME | -S SOCKET] [-t SESSION] restore ID %TO [--json]
+```
+
+Copies the task of any recorded handoff into a new record (with `parent` = `ID`) for an empty live pane, and applies it at once. The new record ends `restored`. A restored pane gets only the title, never a conversation. <!-- src/mux/journal.rs:446-468 -->
+
+Example: `kovan -t studio restore h1797375551939000001 %3 --json`
+
+### `history`
+
+```text
+kovan [-L NAME | -S SOCKET] [-t SESSION] history [ID] [--json]
+```
+
+Reads the journal without a tmux server. With `-t`, only records whose stored session name equals `SESSION`. With `ID`, only that record (`handoff not found` and exit 1 if absent). JSON is always an array. <!-- src/mux/journal.rs:370-390 -->
+
+Example: `kovan history --json`
+
+## Machines
+
+### `machines`
+
+```text
+kovan machines FILE [--json]
+kovan machines --help
+```
+
+Queries every configured endpoint concurrently (each request has a 7-second deadline) and prints the panes of all sessions on each. Exit 1 if any machine is unavailable, after printing. The text form prints `NAME · online|unavailable` followed by `NAME/PIN SESSION LABEL STATE` lines. The first column is the target used by `transfer`. <!-- src/mux/machines.rs:337-386, 585-630 -->
+
+`FILE` is TOML, a regular file under 64 KiB, with 1–16 `[[machine]]` tables:
+
+| Key | Rule |
+| --- | --- |
+| `name` | Required, session-name rule, unique ignoring case. |
+| `ssh` | Optional SSH destination: `host` or `user@host`, ASCII letters, digits, `.`, `_`, `-`, starting alphanumeric. |
+| `program` | Optional, only with `ssh`. Absolute path ending in `/kovan`, characters `A-Z a-z 0-9 / . _ -`, no `.` or `..` component. |
+| `socket` | Optional local socket path. Absolute, no `;`, no control characters. Not combinable with `ssh` or `server`. |
+| `server` | Optional tmux server name, default `kovan`. |
+| `input` | Optional boolean. Defaults to `false`. Set to `true` for interactive attachment to this endpoint. |
+
+Unknown keys are rejected. Each route (ssh, socket, server) must be unique. SSH runs with `BatchMode=yes`, `ConnectTimeout=4` and keepalives. `KOVAN_SSH_CONFIG`, if set, must be an absolute path to a file and is passed as `ssh -F`. <!-- src/mux/machines.rs:22-91, 253-295 -->
+
+Example: `kovan machines machines.toml --json`
+
+### `roster`
+
+```text
+kovan [-L NAME | -S SOCKET] roster [--local] [--json]
+```
+
+Runs `mesh-list --json` from `PATH` (7-second deadline) and prints each seat as `codename · role · backend · offline|ready|present`, or the cleaned rows as a JSON array. A roster row can never be selected or attached. <!-- src/mux/machines/roster.rs:13-52, 104-120 -->
+
+`--local` (the two flags in either order) also scans every session of the local tmux server (`-L`/`-S`, else the default server) and adds one row per window named `T` + number + `-` + codename, for example `T3-reviewer`, when the codename passes the session-name rule, is not already in the roster, and the pane is available and runs a recognized agent (not `shell`). Those rows print as `CODENAME · local only · unregistered`. In JSON they carry `registered: false`, `agent_ready: false`, `alive: false`, `role: "local-only"`, `terminal_backend: "tmux"`, `pane_present: true` and `session`, while roster rows gain `registered: true`. `--local` still needs `mesh-list`. A local row grants nothing: it cannot be selected and is never ready. <!-- src/mux/machines/roster.rs:53-103 -->
+
+Example: `kovan roster --local --json`
+
+### `transfer`
+
+```text
+kovan transfer FILE FROM TO --id REQUEST --note TEXT [--stage STAGE]
+```
+
+Proposes the source pane's task title for an empty pane on another machine. `FROM` and `TO` are the full `MACHINE/PIN` targets printed by `machines`, on two different machines. `REQUEST` follows the session-name rule and makes the call idempotent: repeating the same origin and request ID with identical content returns the stored receipt. Different content fails. The proposal travels as JSON on the destination's stdin. The destination stores a `pending` handoff that must be accepted there. <!-- src/mux/machines.rs:462-583 -->
+
+Prints one receipt `{"request","id","to","state"}`. Exit 1 when the destination refused (`destination refused the proposal; ...`) or no receipt arrived (`no confirmed receipt; check destination history before retrying with the same ID`).
+
+Example: `kovan transfer machines.toml east/123.1700000000.0.0.0.456 west/789.1700000001.0.0.2.999 --id review-01 --note "Compare totals" --stage verify`
+
+## Flow
+
+`kovan flow --help` prints:
+
+```text
+kovan [-S SOCKET | -L SERVER] flow [--via FILE HOST] PROJECT ACTION
+  enroll NAME SKILL %PANE        Register one current pane for one skill
+  pause NAME | resume NAME       Control new assignments
+  submit ID ORIGIN SKILL TITLE   Submit once, route only to a ready worker
+  status | tick | show ID        Inspect, refresh scheduling, or open a thread
+  mail NAME | read ID NAME SEQ   List unread events or acknowledge through SEQ
+  quiet NAME FROM TO             Mute alerts between UTC hours (0 0 clears)
+  seen|accept|decline|started|heartbeat|cancel|stopped|verify ID ACTOR ATTEMPT
+  ask|answer ID ACTOR ATTEMPT TEXT
+  result ID WORKER ATTEMPT ok|failed|partial SUMMARY EVIDENCE
+  retry ID ORIGIN ATTEMPT NEW_ID  Reassign closed unsuccessful work once
+  watch NAME SECONDS             Refresh queue and show new alerts
+  serve NAME SECONDS             Opt in to fixed inventory checks only
+  jump NAME                      Focus an enrolled local pane
+  desk                           Compact read-only project view
+No agents are started and no prompt is typed. See docs/flow.md.
+```
+
+`kovan flow` with no arguments also prints this help and exits 0. Every action runs under an exclusive lock on the state directory and, unless it only reads, saves the ledger atomically. The walkthrough is in [flow.md](flow.md). <!-- src/mux/machines/flow.rs:19-34, 467-643, 788-869 -->
+
+| Action | Rules | Output |
+| --- | --- | --- |
+| `enroll NAME SKILL %PANE` | `NAME` ≠ `system`. The pane must be live and not a sidebar. A pane that appears twice through linked windows is refused. Re-enrolling replaces the binding unless the worker holds an open task. | Worker |
+| `pause NAME`, `resume NAME` | `resume` rechecks the bound pane. | Worker |
+| `submit ID ORIGIN SKILL TITLE` | `ORIGIN` ≠ `system`. `TITLE` 1–120 printable characters. Replaying an identical submission returns the stored job. A different one fails with `request ID conflict`. | Job |
+| `status` | Read only. | Report |
+| `tick` | Marks overdue jobs, then dispatches waiting jobs. | Report |
+| `show ID` | Read only. | Job |
+| `mail NAME` | Read only. | Mail |
+| `read ID NAME SEQ` | Moves `NAME`'s read cursor on job `ID` forward to `SEQ`. `SEQ` must be an event addressed to `NAME`. | Job |
+| `quiet NAME FROM TO` | UTC hours 0–23. `FROM > TO` wraps midnight. `0 0` means never muted. | `[FROM,TO]` |
+| `seen`, `accept`, `decline`, `started`, `heartbeat`, `cancel`, `stopped`, `verify` `ID ACTOR ATTEMPT` | `ATTEMPT` must equal the job's attempt. `accept` and `started` also recheck that the worker's pane is still idle and bound. | Job |
+| `ask`/`answer ID ACTOR ATTEMPT TEXT` | `TEXT` 1–1000 printable characters. | Job |
+| `result ID WORKER ATTEMPT STATUS SUMMARY EVIDENCE` | `STATUS` is `ok`, `failed` or `partial`. `SUMMARY` up to 1000 characters, `EVIDENCE` up to 512. Needs a recorded start. An identical repeat is accepted and anything different is refused. | Job |
+| `retry ID ORIGIN ATTEMPT NEW_ID` | Only the origin, only for a `cancelled`, `declined` or `verified`-but-not-`ok` attempt. One retry per job. | Job |
+| `jump NAME` | Focuses the worker's pane. Local only. | `{"pane":"%N"}` |
+| `desk` | Interactive viewer on a terminal (refresh every 2 s, **Tab** switches columns, **Enter** opens a thread, **Esc** returns, **r** refreshes, **q** quits). A plain-text table when not a terminal or with `--via`. | text |
+| `watch NAME SECONDS`, `serve NAME SECONDS` | Run for 1–3600 seconds: once per second `tick`, then print each new mail item for `NAME` as one JSON line, outside quiet hours. `serve` also performs the built-in inventory job for an enabled worker with skill `inventory`. Local only. | JSON lines |
+
+The job state machine and who may perform each action are listed in [architecture.md](architecture.md#flow-ledger).
+
+`--via FILE HOST` sends the action to machine `HOST` of a machines file over the same channel as `machines`, as a JSON array on stdin. The reply must echo the request and, for job actions, the same project and job ID. Otherwise the command fails with `delivery unconfirmed; inspect the same task ID before retrying`. A refusal by the remote coordinator gives `coordinator refused request`. `watch`, `serve` and `jump` are refused remotely. <!-- src/mux/machines/flow.rs:772-858 -->
+
+Example: `kovan -L kovan flow studio submit docs1 author review "Check the install guide"`
 
 ## Optional tools
 
-- `review` shows the tracked working diff. Use `review --staged` for the index. With a configured GitHub CLI use `review --prs` or `review --pr N`, optionally followed by `--repo OWNER/REPO`.
-- `browse [URL]` launches the optional Linux GTK and WebKit companion. The navigation policy accepts HTTPS and loopback HTTP.
-- `remote [--print] HOST [NAME]` uses SSH and the remote KOVAN executable. The print option only displays the proposed command.
+### `review`
 
-See [data handling](architecture.md) before sharing JSON, screenshots or exports.
+```text
+kovan review [--staged]
+kovan review --pr NUMBER [--repo OWNER/REPO]
+kovan review --prs [--repo OWNER/REPO]
+kovan review --help
+```
+
+`kovan review --help` prints:
+
+```text
+kovan review                     Unstaged changes to tracked files
+kovan review --staged            Staged changes
+kovan review --pr NUMBER [--repo OWNER/REPO]   GitHub pull request
+kovan review --prs [--repo OWNER/REPO]         Up to 50 open pull requests
+Local reviews cover the entire repository. ␉ marks a tab and ␍ marks a carriage return.
+GitHub views use the configured gh CLI. Pipe output for plain text.
+```
+
+Read-only viewer. The GitHub forms call the `gh` CLI. Piped output is plain text headed `KOVAN · ...`. <!-- src/review.rs:22-74, 459-474 -->
+
+Example: `kovan review --staged | less`
+
+### `browse`
+
+```text
+kovan browse [URL]
+```
+
+Linux only. Runs the bundled GTK/WebKit companion with `python3 -I -B`. Its navigation policy accepts HTTPS and loopback HTTP. Fails with a dependency hint when Python 3, GTK 3 or WebKit2GTK 4.1 is missing. <!-- src/extras.rs:40-56, src/browser.py -->
+
+Example: `kovan browse https://example.org`
+
+### `remote`
+
+```text
+kovan remote [--print] HOST [NAME]
+```
+
+Runs `ssh -t -- HOST kovan start NAME` (default `main`). `HOST` must be an alias or `user@host` of ASCII letters, digits, `.`, `_`, `-`. `--print` only prints the command. <!-- src/extras.rs:4-38 -->
+
+Example: `kovan remote --print build-box studio`
+
+## Version and help
+
+```text
+kovan --version | -V      # prints "kovan 0.9.0-alpha.2", plus " (COMMIT)" when built with KOVAN_BUILD_REVISION
+kovan --help | -h | help  # prints the overview to stdout, exit 0
+```
+
+## Internal verbs
+
+KOVAN starts these verbs for itself. They check that they run in the expected context and are not a stable interface.
+
+| Verb | Started by | Role |
+| --- | --- | --- |
+| `sidebar $SESSION:@WINDOW` | `open` | Runs the sidebar. Refuses unless its own PID is the pane's PID. <!-- src/mux.rs:931-983 --> |
+| `sample N` | `demo` | One offline example pane (N = 0, 1, 2). |
+| `internal-rail SOCKET FILE` | `desk` | The rail inside the private desk server. |
+| `internal-machines FILE local\|mesh` | `desk --machines` | The machine rail. |
+| `machine-welcome` | `desk --machines` | Placeholder right pane. |
+| `machine-inventory` | `machines`, machine desk | Prints the inventory JSON of the selected server. |
+| `machine-join PIN --interactive` | machine desk | Requires an explicit input request. Rechecks the pin, refuses managed sockets and attaches with `-E -f ignore-size`. |
+| `machine-receive PIN` | `transfer` | Reads a proposal from stdin and prints a receipt, or `refused` with exit 0. |
+| `machine-flow` | `flow --via` | Reads a JSON argument array from stdin and prints the flow reply. |
+
+## Pane options
+
+KOVAN stores its per-pane state as tmux user options. Wrappers may set `@kovan-agent` (agent name used for detection) and `@kovan-name` (display label). The others are written by KOVAN: `@kovan-sidebar`, `@kovan-session`, `@kovan-ending`, `@kovan-sample`, `@kovan-report`, `@kovan-task`, `@kovan-lane`. <!-- src/mux.rs:315-322 -->
+
+## Activity and the read-only desk
+
+The standard desk holds a single-instance lock per source server. Both `desk` and `desk --monitor` list panes without attaching. The activity feed can prevent an interactive attachment. Each `[[machine]]` entry defaults to monitoring. Set `input = true` only for a personal endpoint where you intend to type. Managed endpoints always refuse interactive joins.
+
+### The activity feed
+
+To report a background workload, publish one private JSON object at an absolute path supplied in `KOVAN_ACTIVITY_FILE`. An installed build can instead read `lib/kovan/activity.toml` under its installation prefix (the directory above the one holding the `kovan` executable), with two string fields, `socket` and `file`, both absolute paths. Its policy applies only to the matching socket. `KOVAN_ACTIVITY_FILE` takes precedence and applies to every socket. An `activity.toml` that is not a regular file, exceeds 8 KiB or does not parse still turns the feed on, with no data, so it fails closed. <!-- src/mux/home/activity.rs:43-84 -->
+
+The JSON file must be a regular file (not a link) of at most 64 KiB with exactly three members. A fresh observation uses a Unix timestamp in seconds (`observed_at`), the exact socket path of the tmux server (`socket`), and a list of unique session/window pairs (`seats`) with nonnegative job counts up to 40. Session and window names are printable, up to 256 characters, and match the tmux session name and window name exactly. For example, the following snapshot is intentionally expired.
+
+```json
+{"observed_at":1,"socket":"/example/server.sock","seats":[{"session":"studio","window":"review","jobs":1}]}
+```
+
+An observation counts only if its socket matches the pane's server and it is at most 30 seconds old and not from the future. Unknown members, a duplicate pair or a count above 40 make the whole file invalid. <!-- src/mux/home/activity.rs:179-208 -->
+
+### Combined state
+
+- `state` combines evidence for `list`, `board`, `inbox`, `wait`, Home, the sidebar and the desk rail. Any active background work (`jobs` above 0) overrides an otherwise idle, unknown, working or done pane and makes it `working`. Blocked and down retain priority. While the feed is on, an `idle` pane without a fresh count for its window reads `unknown`. A count of 0 leaves `idle` unchanged. <!-- src/mux/home/activity.rs:86-156 -->
+- `pane_state` preserves the terminal reading. Check `state_source` (`pane`, `report`, `background` or `activity`), `state_reason` (the detection rule, or `active_background_jobs`, `unmapped_worker`, `activity_unavailable`, `idle_title_without_empty_composer`), `activity_observed_at`, `job_count` and `activity_status` (`disabled`, `fresh`, `unmapped`, `unavailable`) for the reason. A missing count (`null`) is distinct from zero.
+- A missing worker or unavailable feed vetoes an idle assignment: Flow places work only on a pane whose terminal and combined state are both idle and whose feed is either off or fresh with zero jobs. A title without a matching ready prompt is inconclusive (`unknown`). For Codex, a visible scroll indicator such as `↓ Back to bottom` or `Earlier messages available` reads `blocked` (`codex_scrolled`) until you return to the bottom. A missing or stale feed cannot authorize work. <!-- src/mux/machines.rs:205-214, src/detect/mod.rs:126-147 -->
+- `roster --local --json` additionally reports unregistered local windows named with a T, number, hyphen and codename. They have `registered=false` and `agent_ready=false`. The optional `codename` in `list` is the same display label, taken from such a window name. It grants no rights.
+- `list` and `inbox` use the current session unless selected explicitly. `inbox --all --stale` shows pending handoffs at least four hours old. The age in milliseconds and the `needs_review` flag are advisory. KOVAN never silently deletes or accepts an old request.
+
+### In the rail
+
+A row with background work shows a `N JOB` or `N JOBS` badge (`N◆` when the rail is narrow). For a recognized agent, `◇` before the label marks a window missing from a valid feed (unmapped), `?` before the label marks an unavailable feed, and `?` after the label marks an idle title without a confirmed empty composer. The bottom line explains the selected marker. Set `KOVAN_LANGUAGE=tr` for Turkish rail labels. <!-- src/mux/home/desk.rs:318-350, src/rail.rs:270-520 -->

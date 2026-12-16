@@ -1,12 +1,12 @@
 [Master guide](MASTER-GUIDE.md) / [Roadmap](ROADMAP.md) / [CLI](cli.md)
 
-# Live machine desk · 0.8 candidate
+# Live machine desk · 0.9 candidate
 
-Keep the left rail visible while opening a real interactive terminal on the right. A configuration lists the only endpoints KOVAN should query. Polling starts when you explicitly open the desk or run a machine inventory. No model API, always-on KOVAN service or account is required.
+Monitor local and SSH endpoints in one list. Each `[[machine]]` entry defaults to monitoring. Set `input = true` only for a personal endpoint where you intend to type. Managed endpoints always refuse interactive joins. No hosted account or model API is needed.
 
 ## Install
 
-Use the [build prerequisites](getting-started.md#build-a-matching-pair) in a checkout containing the 0.8 candidate. Run from a regular shell outside tmux.
+Use the [build prerequisites](getting-started.md#build-a-matching-pair) in a checkout containing the 0.9 candidate. Run from a regular shell outside tmux.
 
 ```sh
 cargo fetch --locked
@@ -15,7 +15,7 @@ export PATH="$HOME/.local/bin:$PATH"
 kovan --version
 ```
 
-The default user prefix is `~/.local`. To install alongside another version, run `make install PREFIX="$HOME/.local/kovan-08"` and put that prefix's bin directory on PATH. Keep the executable in `bin/kovan` and the matching tmux binary in `lib/kovan/tmux`. The installer refuses an unrelated or different file and accepts an identical pair. No shell startup file is changed.
+The default user prefix is `~/.local`. To install alongside another version, run `make install PREFIX="$HOME/.local/kovan-09"` and put that prefix's bin directory on PATH. Keep the executable in `bin/kovan` and the matching tmux binary in `lib/kovan/tmux`. The installer refuses an unrelated or different file and accepts an identical pair. No shell startup file is changed.
 
 ## Start locally
 
@@ -30,6 +30,7 @@ kovan -L desk-b start --detach studio
 [[machine]]
 name = "east"
 server = "desk-a"
+input = true
 
 [[machine]]
 name = "west"
@@ -42,7 +43,7 @@ kovan machines machines.toml --json
 kovan desk --machines machines.toml
 ```
 
-Start with at least 60 columns. **F9** focuses the rail. Search for a label or machine with **/** and press **Enter**. **F10** returns to the right side. Use **q** in the rail to exit. A switched attachment leaves the source session running. Pressing a key inside the attached terminal sends normal input to that terminal. Use a disposable shell to check your selection before running a command.
+Start with at least 60 columns. The example enables input only on east. Use **F9** to focus the rail, **/** to search, **Enter** to select east and **F10** to return to its terminal. Press **q** in the rail to exit. Selecting a monitor-only row never attaches to it. Omit `input` on every host for a standalone monitor.
 
 An unavailable endpoint stays listed. The desk refreshes endpoints independently. After a disconnect, select an available row explicitly. It never routes keystrokes to the next host by itself. Reopen the desk to read a changed configuration.
 
@@ -93,3 +94,9 @@ With an existing local `mesh-list` CLI on PATH, run `kovan roster --json` or `ko
 - Inventory reads have a time budget. A failed route can mean network loss, unsupported protocol, missing binary or absent server. Treat it as unavailable, not as a dead agent.
 - `fleet` combines saved inbox files. It never updates them. The live command is `machines FILE`.
 - Existing attached clients can see window selection changes on a shared source session. Review [data handling](architecture.md) before sharing a workstation or exporting results.
+
+## Remote installation paths
+
+When the SSH login does not have the user prefix on PATH, set `program = "/opt/tools/bin/kovan"` in that machine's trusted configuration. This optional field is restricted to an absolute path ending in `/kovan`, with ASCII letters, digits, underscores, hyphens, periods and slashes. Dot path components are refused. Keep the matching tmux binary under the same prefix. User task content is carried on standard input.
+
+[Network validation](network-test.md) · [Remote project coordination](flow.md#one-coordinator-from-another-desktop)

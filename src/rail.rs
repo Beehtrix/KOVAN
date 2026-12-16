@@ -15,15 +15,16 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthChar;
 
-const NIGHT: u8 = 234;
+const NIGHT: u8 = 233;
 const SLATE: u8 = 235;
-const HOT: u8 = 236;
+const HOT: u8 = 24;
 const INK: u8 = 252;
 const MUTED: u8 = 247;
 const HONEY: u8 = 222;
 const CORAL: u8 = 210;
 
 pub struct Item {
+    pub jobs: Option<usize>,
     pub key: String,
     pub group: String,
     pub label: String,
@@ -33,17 +34,17 @@ pub struct Item {
 
 fn tint(state: &str) -> u8 {
     match state {
-        "idle" => 114,
-        "working" => 110,
+        "idle" => 121,
+        "working" => 81,
         "blocked" | "waiting" => HONEY,
         "down" | "error" => CORAL,
-        "done" | "unread" => 146,
+        "done" | "unread" => 183,
         _ => MUTED,
     }
 }
 
 // Pad in terminal cells. Do not replay escapes, directional controls or pasted newlines.
-fn fit(text: &str, mut left: usize) -> String {
+pub(crate) fn fit(text: &str, mut left: usize) -> String {
     let mut out = String::new();
     for c in text.chars() {
         if left == 0 {
@@ -102,6 +103,8 @@ enum Line {
 
 #[derive(Default)]
 struct Rail {
+    loaded: bool,
+    read_only: bool,
     items: Vec<Item>,
     visible: Vec<usize>,
     lines: Vec<Line>,
@@ -111,6 +114,7 @@ struct Rail {
     editing: bool,
     resume: Option<String>,
     error: Option<String>,
+    zoom_hint: bool,
 }
 
 enum Action {
@@ -132,6 +136,7 @@ impl Rail {
     }
 
     fn replace(&mut self, snapshot: io::Result<Vec<Item>>) {
+        self.loaded = true;
         self.remember();
         self.items = match snapshot {
             Ok(items) => {
@@ -264,6 +269,15 @@ impl Rail {
 
     fn draw(&mut self, out: &mut Vec<u8>, l: Layout) -> io::Result<()> {
         self.scroll_to_selected(l.page);
+        let tr = std::env::var("KOVAN_LANGUAGE").as_deref() == Ok("tr");
+        let mut counts = std::collections::HashMap::new();
+        for &i in &self.visible {
+            let index = counts.len();
+            counts
+                .entry(self.items[i].group.as_str())
+                .or_insert((index, 0usize))
+                .1 += 1;
+        }
         let w = l.width;
         for y in 0..l.height {
             queue!(out, MoveTo(0, y as u16))?;
@@ -280,13 +294,48 @@ impl Rail {
                 queue!(out, Print(if bold { part.bold() } else { part }))
             };
             if y < l.first {
-                put(" ⬢ KOVAN", l.zoom_at.unwrap_or(w), HONEY, SLATE, true)?;
+                let available = l.zoom_at.unwrap_or(w);
+                put(" ⬢ KOVAN ", 9, 232, HONEY, true)?;
+                let extra = if self.lines.len() > l.page && available < 17 {
+                    format!(
+                        " {}{}",
+                        if self.top > 0 { "↑" } else { "" },
+                        if self.top + l.page < self.lines.len() {
+                            "↓"
+                        } else {
+                            ""
+                        }
+                    )
+                } else if self.lines.len() > l.page && available >= 17 {
+                    format!(
+                        " {}–{}/{}",
+                        self.top + 1,
+                        (self.top + l.page).min(self.lines.len()),
+                        self.lines.len()
+                    )
+                } else if available >= 19 {
+                    format!(
+                        "  {} {}",
+                        self.visible.len(),
+                        if tr { "panel" } else { "panes" }
+                    )
+                } else {
+                    String::new()
+                };
+                put(&extra, available.saturating_sub(9), INK, SLATE, true)?;
                 if l.zoom_at.is_some() {
-                    put(zoom::BUTTONS, w, HONEY, HOT, true)?;
+                    let buttons = if tr {
+                        " [−] Reset  [+] "
+                    } else {
+                        zoom::BUTTONS
+                    };
+                    put(buttons, w, HONEY, SLATE, true)?;
                 }
             } else if y >= l.first + l.page {
                 if let Some(error) = &self.error {
                     put(error, w, CORAL, SLATE, false)?;
+                } else if self.zoom_hint {
+                    put(zoom::HINT, w, HONEY, SLATE, false)?;
                 } else if self.editing || !self.query.is_empty() {
                     let mut start = self.query.len();
                     let mut used = 0;
@@ -306,7 +355,33 @@ impl Rail {
                         true,
                     )?;
                 } else {
-                    let hint = if w >= 27 {
+                    let hint = if self.current().is_some_and(|i| i.label.starts_with("◇ ")) {
+                        if tr {
+                            " ◇ Yerel · kayıt dışı"
+                        } else {
+                            " ◇ Local · unregistered"
+                        }
+                    } else if self.current().is_some_and(|i| i.label.ends_with(" ?")) {
+                        if tr {
+                            " ? Giriş alanı doğrulanamadı"
+                        } else {
+                            " ? Composer unconfirmed"
+                        }
+                    } else if !self.read_only && std::env::var_os("KOVAN_OBSERVER").is_some() {
+                        if tr {
+                            " Salt okunur · F9 Menü · / Ara"
+                        } else {
+                            " Read only · F9 Menu · / Find"
+                        }
+                    } else if tr && self.read_only {
+                        " / Ara   q Çık   Salt okunur"
+                    } else if tr && w >= 34 {
+                        " F9 Menü  F10 Terminal  / Ara  ↵ Aç"
+                    } else if tr {
+                        " / Ara   ↵ Aç   F10 Dön"
+                    } else if self.read_only {
+                        " / Find   q Exit   Read only"
+                    } else if w >= 27 {
                         " / Find   ↵ Open   q Home"
                     } else {
                         " / Find   q Home"
@@ -318,41 +393,137 @@ impl Rail {
                     Some(&Line::Team(i)) => {
                         let group = &self.items[i].group;
                         let label = if group.is_empty() { "Local" } else { group };
-                        put(&format!(" {label}"), w, 249, SLATE, true)?;
+                        let (ordinal, count) = counts[group.as_str()];
+                        let accent = [222, 117, 183, 121, 216, 221, 110, 150][ordinal % 8];
+                        put("▍ ", 2, accent, SLATE, true)?;
+                        put(label, w.saturating_sub(7), accent, SLATE, true)?;
+                        put(&format!("{count:>4} "), 5, accent, SLATE, false)?;
                     }
                     Some(&Line::Member(pos)) => {
                         let item = &self.items[self.visible[pos]];
                         let selected = pos == self.selected;
-                        let bg = if selected { HOT } else { NIGHT };
-                        let label = item.state.to_uppercase();
-                        put(if selected { "▌" } else { " " }, 1, HONEY, bg, true)?;
-                        put(if item.active { "▸ " } else { "  " }, 2, HONEY, bg, true)?;
-                        let n = if w >= 15 {
-                            9
-                        } else if w >= 11 {
-                            4
+                        let bg = if selected {
+                            HOT
+                        } else if item.active {
+                            237
                         } else {
-                            0
+                            NIGHT
+                        };
+                        let label = if tr {
+                            match item.state.as_str() {
+                                "working" => "ÇALIŞIYOR",
+                                "idle" => "BOŞTA",
+                                "blocked" => "BEKLİYOR",
+                                "done" => "BİTTİ",
+                                "down" => "KAPALI",
+                                "unknown" => "BELİRSİZ",
+                                "shell" => "TERM",
+                                _ => &item.state,
+                            }
+                            .to_string()
+                        } else {
+                            item.state.to_uppercase()
+                        };
+                        let accent = tint(&item.state);
+                        put(if selected { "▌" } else { " " }, 1, HONEY, bg, true)?;
+                        put(if item.active { "▶ " } else { "  " }, 2, HONEY, bg, true)?;
+                        let badge = match item.jobs {
+                            Some(j) if j > 0 && w >= 26 => format!(
+                                " {j} {} ",
+                                if tr {
+                                    "İŞ"
+                                } else if j == 1 {
+                                    "JOB"
+                                } else {
+                                    "JOBS"
+                                }
+                            ),
+                            Some(j) if j > 0 => format!("{j}◆"),
+                            _ => String::new(),
+                        };
+                        let jobs = badge.chars().count();
+                        let status = if w >= 29 {
+                            13
+                        } else if w >= 19 {
+                            9
+                        } else {
+                            2
                         };
                         put(
                             &item.label,
-                            w.saturating_sub(3 + n),
-                            if selected { HONEY } else { INK },
+                            w.saturating_sub(3 + jobs + status),
+                            if selected { 231 } else { INK },
                             bg,
-                            selected,
+                            selected || item.active,
                         )?;
-                        if n == 9 {
-                            put(&format!(" {label:>7} "), n, tint(&item.state), bg, false)?;
-                        }
-                        if n == 4 {
-                            put(&format!(" {label}"), n, tint(&item.state), bg, false)?;
+                        put(&badge, jobs, 232, 222, true)?;
+                        if status == 2 {
+                            put(" ●", 2, accent, bg, true)?;
+                        } else {
+                            put(" ●", 2, accent, bg, true)?;
+                            put(
+                                &format!("{label:>width$} ", width = status - 3),
+                                status - 2,
+                                accent,
+                                bg,
+                                false,
+                            )?;
                         }
                     }
+                    None if tr
+                        && w >= 34
+                        && self.top == 0
+                        && !self.items.is_empty()
+                        && self.query.is_empty()
+                        && y + 2 == l.first + l.page
+                        && self.lines.len() + 2 < l.page =>
+                    {
+                        let num =
+                            |state: &str| self.items.iter().filter(|it| it.state == state).count();
+                        let jobs: usize = self.items.iter().filter_map(|it| it.jobs).sum();
+                        for (label, number, fg) in [
+                            ("Aktif", num("working"), 81),
+                            ("Boş", num("idle"), 121),
+                            ("Bekleyen", num("blocked"), 222),
+                            ("İş", jobs, 183),
+                        ] {
+                            let span = format!(" {number} {label} ");
+                            put(&span, span.chars().count(), fg, SLATE, true)?;
+                        }
+                        put("", w, MUTED, SLATE, false)?;
+                    }
+                    None if tr
+                        && w >= 34
+                        && self.top == 0
+                        && !self.items.is_empty()
+                        && self.query.is_empty()
+                        && y + 1 == l.first + l.page
+                        && self.lines.len() + 2 < l.page =>
+                    {
+                        put(" İŞ ", 4, 232, HONEY, true)?;
+                        put("  Arka plandaki görev sayısı", w, INK, NIGHT, false)?;
+                    }
                     None if y == l.first => {
-                        let msg = if self.error.is_some() {
-                            " Unavailable"
+                        let msg = if !self.loaded {
+                            if tr {
+                                " Paneller yükleniyor…"
+                            } else {
+                                " Loading terminals…"
+                            }
+                        } else if self.error.is_some() {
+                            if tr {
+                                " Erişilemiyor"
+                            } else {
+                                " Unavailable"
+                            }
                         } else if self.query.is_empty() {
-                            " No terminals"
+                            if tr {
+                                " Terminal yok"
+                            } else {
+                                " No terminals"
+                            }
+                        } else if tr {
+                            " Eşleşme yok"
                         } else {
                             " No matches"
                         };
@@ -382,8 +553,20 @@ impl Drop for Screen {
 }
 
 pub fn run(
+    snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static,
+    activate: impl FnMut(&str) -> io::Result<()>,
+) -> io::Result<()> {
+    run_inner(snapshot, activate, false)
+}
+
+pub fn monitor(snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static) -> io::Result<()> {
+    run_inner(snapshot, |_| Ok(()), true)
+}
+
+fn run_inner(
     mut snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static,
     mut activate: impl FnMut(&str) -> io::Result<()>,
+    read_only: bool,
 ) -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let _screen = Screen;
@@ -409,7 +592,10 @@ pub fn run(
             break;
         }
     });
-    let mut rail = Rail::default();
+    let mut rail = Rail {
+        read_only,
+        ..Rail::default()
+    };
     let mut frame = Vec::new();
     let mut last = Vec::new();
     let mut dirty = true;
@@ -445,7 +631,17 @@ pub fn run(
         }
         let event = event::read()?;
         dirty = true;
-        if !rail.editing && zoom::available() {
+        if matches!(
+            event,
+            Event::Key(_)
+                | Event::Mouse(event::MouseEvent {
+                    kind: MouseEventKind::Down(_),
+                    ..
+                })
+        ) {
+            rail.zoom_hint = false;
+        }
+        if !rail.editing {
             let change = match event {
                 Event::Mouse(m)
                     if m.kind == MouseEventKind::Down(MouseButton::Left) && m.row == 0 =>
@@ -462,7 +658,7 @@ pub fn run(
                 _ => None,
             };
             if let Some(change) = change {
-                rail.error = zoom::apply(change).err().map(|_| zoom::HINT.to_owned());
+                rail.zoom_hint = zoom::apply(change).is_err();
                 continue;
             }
         }
@@ -493,7 +689,7 @@ pub fn run(
             Action::Refresh => {
                 let _ = wake.try_send(());
             }
-            Action::Open if layout.page > 0 && layout.width >= 4 => {
+            Action::Open if !read_only && layout.page > 0 && layout.width >= 4 => {
                 if let Some(item) = rail.current() {
                     let key = item.key.clone();
                     match activate(&key) {
@@ -523,6 +719,7 @@ mod tests {
     use super::*;
     fn item(group: &str, key: &str, active: bool) -> Item {
         Item {
+            jobs: None,
             group: group.into(),
             key: key.into(),
             active,
@@ -534,6 +731,18 @@ mod tests {
         r.key(KeyEvent::from(c), 10)
     }
 
+    #[test]
+    fn startup_does_not_claim_an_empty_roster() {
+        let mut rail = Rail::default();
+        let mut frame = vec![];
+        rail.draw(&mut frame, Layout::new(38, 20, false)).unwrap();
+        assert!(!String::from_utf8_lossy(&frame).contains("No terminals"));
+        rail.replace(Ok(vec![]));
+        frame.clear();
+        rail.draw(&mut frame, Layout::new(38, 20, false)).unwrap();
+        let visible = String::from_utf8_lossy(&frame);
+        assert!(visible.contains("No terminals") || visible.contains("Terminal yok"));
+    }
     #[test]
     fn clicks_skip_headings_and_target_opaque_keys_after_grouping() {
         let mut r = Rail::default();

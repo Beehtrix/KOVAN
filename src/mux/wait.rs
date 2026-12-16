@@ -35,11 +35,13 @@ fn parse<'a>(args: &[&'a str]) -> io::Result<Options<'a>> {
             ["--until", list, rest @ ..] if states.is_empty() => {
                 // Unknown can also mean an unreadable capture; it cannot prove success.
                 for state in list.split(',') {
-                    if !matches!(state, "idle" | "working" | "blocked" | "done" | "down")
-                        || states.contains(&state)
+                    if !matches!(
+                        state,
+                        "idle" | "working" | "blocked" | "done" | "down" | "unknown"
+                    ) || states.contains(&state)
                     {
                         return Err(invalid(
-                            "choose distinct states from idle, working, blocked, done, down",
+                            "choose distinct states from idle, working, blocked, done, down, unknown",
                         ));
                     }
                     states.push(state);
@@ -172,7 +174,12 @@ fn observe(mux: &Mux, opts: &Options<'_>, end: Instant, last: &mut String) -> io
         }
         pin = Some(identity);
         *last = mux
-            .classify_entry(&entry, lifecycle::now(), remaining(end)?)
+            .classify_entry(
+                &entry,
+                lifecycle::now(),
+                remaining(end)?,
+                &super::home::activity::Feed::load(),
+            )
             .state;
         if opts.states.contains(&last.as_str()) {
             // Capture may have raced a move, exit or respawn. Verify membership
@@ -187,6 +194,18 @@ fn observe(mux: &Mux, opts: &Options<'_>, end: Instant, last: &mut String) -> io
                 && entry.command == row.command
                 && entry.in_mode == row.in_mode
                 && entry.title == row.title
+                && entry.window_name == row.window_name
+                && entry.session_name == row.session_name
+                && entry.generation == row.generation
+                && mux
+                    .classify_entry(
+                        &row,
+                        lifecycle::now(),
+                        remaining(end)?,
+                        &super::home::activity::Feed::load(),
+                    )
+                    .state
+                    == *last
             {
                 remaining(end)?;
                 return Ok(());
@@ -239,12 +258,13 @@ mod tests {
         assert_eq!(opts.timeout, Duration::from_millis(7));
         assert_eq!(opts.states, ["blocked", "done"]);
         assert!(opts.json);
+        assert!(parse(&["%2", "--until", "unknown"]).is_ok());
         for args in [
             "%1",
             "1 --until idle",
             "%01 --until idle",
             "%+2 --until idle",
-            "%2 --until unknown",
+            "%2 --until invalid",
             "%2 --until idle,",
             "%2 --until idle,idle",
             "%2 --until idle --until done",

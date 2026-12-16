@@ -19,7 +19,21 @@ pub(super) fn open(path: &str, mesh: bool) -> io::Result<()> {
     if width < 60 {
         return Err(io::Error::other("machine desk needs 60 columns"));
     }
-    load(path)?;
+    let routes = load(path)?;
+    if !routes.iter().any(|route| route.input) {
+        let hosts: Vec<_> = routes.into_iter().map(Host::observe).collect();
+        let roster = mesh.then(super::roster::Monitor::new);
+        return crate::rail::monitor(move || {
+            let mut items = vec![];
+            for host in &hosts {
+                host.append(&mut items, "");
+            }
+            if let Some(m) = &roster {
+                m.append(&mut items);
+            }
+            Ok(items)
+        });
+    }
     let path = fs::canonicalize(path)?;
     let exe = env::current_exe()?;
     let text = |p: &std::path::Path| {
@@ -146,6 +160,7 @@ impl Host {
                 ("No panes", "empty")
             };
             out.push(Item {
+                jobs: None,
                 group: machine.clone(),
                 label: label.into(),
                 state: state.into(),
@@ -163,6 +178,7 @@ impl Host {
         for row in rows {
             let key = format!("{machine}/{}", row.pin.encode());
             out.push(Item {
+                jobs: None,
                 group: format!("{machine} · {}", row.session),
                 label: row.name.clone(),
                 state: row.state.clone(),

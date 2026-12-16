@@ -1,0 +1,1045 @@
+//! Single-user task coordination. Only the journal owner can operate the queue.
+//! Worker labels are routing metadata, not separate OS identities.
+use super::{check_target, inventory, journal, lifecycle::now, load, session_name, Mux, Pin, Row};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    fs::{self, DirBuilder, File, OpenOptions},
+    io::{self, IsTerminal, Read, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
+
+mod desk;
+const STALE: u64 = 5000;
+const LEASE: u64 = 300_000;
+const HELP: &str = "kovan [-S SOCKET | -L SERVER] flow [--via FILE HOST] PROJECT ACTION
+  enroll NAME SKILL %PANE        Register one current pane for one skill
+  pause NAME | resume NAME       Control new assignments
+  submit ID ORIGIN SKILL TITLE   Submit once, route only to a ready worker
+  status | tick | show ID        Inspect, refresh scheduling, or open a thread
+  mail NAME | read ID NAME SEQ   List unread events or acknowledge through SEQ
+  quiet NAME FROM TO             Mute alerts between UTC hours (0 0 clears)
+  seen|accept|decline|started|heartbeat|cancel|stopped|verify ID ACTOR ATTEMPT
+  ask|answer ID ACTOR ATTEMPT TEXT
+  result ID WORKER ATTEMPT ok|failed|partial SUMMARY EVIDENCE
+  retry ID ORIGIN ATTEMPT NEW_ID  Reassign closed unsuccessful work once
+  watch NAME SECONDS             Refresh queue and show new alerts
+  serve NAME SECONDS             Opt in to fixed inventory checks only
+  jump NAME                      Focus an enrolled local pane
+  desk                           Compact read-only project view
+No agents are started and no prompt is typed. See docs/flow.md.";
+
+fn check(ok: bool, why: &str) -> io::Result<()> {
+    if ok {
+        Ok(())
+    } else {
+        Err(io::Error::other(why))
+    }
+}
+fn text(value: &str, max: usize) -> io::Result<()> {
+    check(
+        journal::printable(value, max) && super::clean(value) == value,
+        "expected short printable text",
+    )
+}
+#[derive(Default, Serialize, Deserialize)]
+struct Store {
+    workers: Vec<Worker>,
+    jobs: Vec<Job>,
+    quiet: BTreeMap<String, [u8; 2]>,
+}
+#[derive(Serialize, Deserialize, Clone)]
+struct Worker {
+    project: String,
+    name: String,
+    skill: String,
+    pin: Pin,
+    enabled: bool,
+}
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum State {
+    Waiting,
+    Recorded,
+    Seen,
+    Accepted,
+    Running,
+    NeedsInput,
+    Uncertain,
+    Cancelling,
+    Cancelled,
+    Declined,
+    Result,
+    Verified,
+}
+use State::*;
+#[derive(Serialize, Deserialize)]
+struct Event {
+    seq: usize,
+    at_ms: u64,
+    kind: String,
+    actor: String,
+    to: String,
+    body: String,
+}
+#[derive(Serialize, Deserialize)]
+struct Job {
+    project: String,
+    id: String,
+    origin: String,
+    skill: String,
+    title: String,
+    worker: String,
+    pin: Option<Pin>,
+    attempt: u32,
+    #[serde(default)]
+    previous: Option<String>,
+    state: State,
+    events: Vec<Event>,
+    read: BTreeMap<String, usize>,
+    heartbeat_ms: u64,
+    outcome: String,
+    evidence: String,
+    summary: String,
+}
+impl Job {
+    fn new(project: &str, id: &str, origin: &str, skill: &str, title: &str, at: u64) -> Self {
+        let mut j = Self {
+            project: project.into(),
+            id: id.into(),
+            origin: origin.into(),
+            skill: skill.into(),
+            title: title.into(),
+            worker: String::new(),
+            pin: None,
+            attempt: 1,
+            previous: None,
+            state: Waiting,
+            events: vec![],
+            read: BTreeMap::new(),
+            heartbeat_ms: 0,
+            outcome: String::new(),
+            evidence: String::new(),
+            summary: String::new(),
+        };
+        j.event(at, "submitted", origin, "", "");
+        j
+    }
+    fn event(&mut self, at: u64, kind: &str, actor: &str, to: &str, body: &str) {
+        self.events.push(Event {
+            seq: self.events.len() + 1,
+            at_ms: at,
+            kind: kind.into(),
+            actor: actor.into(),
+            to: to.into(),
+            body: body.into(),
+        });
+    }
+    fn holds_slot(&self) -> bool {
+        matches!(
+            self.state,
+            Recorded | Seen | Accepted | Running | NeedsInput | Uncertain | Cancelling
+        )
+    }
+    fn overdue(&self, at: u64) -> bool {
+        matches!(self.state, Running | Accepted) && at.saturating_sub(self.heartbeat_ms) >= LEASE
+    }
+    fn tick(&mut self, at: u64) {
+        if self.overdue(at) {
+            self.state = Uncertain;
+            self.event(
+                at,
+                "stalled",
+                "system",
+                &self.origin.clone(),
+                "No current heartbeat",
+            );
+        }
+    }
+    fn assign(&mut self, w: &Worker, at: u64) {
+        self.pin = Some(w.pin.clone());
+        self.worker = w.name.clone();
+        self.state = Recorded;
+        self.event(at, "recorded", "system", &w.name, &self.title.clone());
+    }
+    fn advance(
+        &mut self,
+        op: &str,
+        actor: &str,
+        attempt: &str,
+        args: &[&str],
+        at: u64,
+    ) -> io::Result<()> {
+        session_name(actor)?;
+        check(self.attempt.to_string() == attempt, "wrong attempt")?;
+        check(
+            at >= self.heartbeat_ms && self.events.last().is_none_or(|e| at >= e.at_ms),
+            "clock moved backwards",
+        )?;
+        let worker = actor == self.worker;
+        let owner = actor == self.origin;
+        let mut to = if worker {
+            self.origin.clone()
+        } else {
+            self.worker.clone()
+        };
+        let mut body = "";
+        let mut kind = op;
+        self.tick(at);
+        match (op, &self.state, args) {
+            ("seen", Recorded, []) if worker => {
+                self.read.insert(actor.into(), self.events.len());
+                self.state = Seen;
+            }
+            ("accept", Seen, []) if worker => {
+                self.state = Accepted;
+                kind = "accepted";
+                self.heartbeat_ms = at;
+            }
+            ("decline", Recorded | Seen, []) if worker => self.state = Declined,
+            ("started", Accepted, []) if worker => {
+                self.state = Running;
+                self.heartbeat_ms = at;
+            }
+            ("heartbeat", Running, []) if worker => {
+                self.heartbeat_ms = at;
+                return Ok(());
+            }
+            ("ask", Running, [question]) if worker => {
+                text(question, 1000)?;
+                kind = "question";
+                body = question;
+                self.state = NeedsInput;
+            }
+            ("answer", NeedsInput, [answer]) if owner => {
+                text(answer, 1000)?;
+                body = answer;
+                self.state = Running;
+                self.heartbeat_ms = at;
+            }
+            ("cancel", Waiting | Recorded | Seen | Accepted, []) if owner => self.state = Cancelled,
+            ("cancel", Uncertain, [])
+                if owner && !self.events.iter().any(|e| e.kind == "started") =>
+            {
+                self.state = Cancelled
+            }
+            ("cancel", Running | NeedsInput | Uncertain, []) if owner => self.state = Cancelling,
+            ("stopped", Cancelling, []) if worker => self.state = Cancelled,
+            ("result", _, [status, summary, evidence]) if worker => {
+                check(
+                    matches!(*status, "ok" | "failed" | "partial"),
+                    "invalid result status",
+                )?;
+                text(summary, 1000)?;
+                text(evidence, 512)?;
+                if !self.outcome.is_empty() {
+                    return check(
+                        self.outcome == *status
+                            && self.summary == *summary
+                            && self.evidence == *evidence,
+                        "conflicting result",
+                    );
+                }
+                check(
+                    self.events.iter().any(|e| e.kind == "started"),
+                    "missing worker start",
+                )?;
+                match self.state {
+                    Running | Uncertain | NeedsInput => self.state = Result,
+                    Cancelling | Cancelled => {
+                        kind = "late_result";
+                        self.state = Cancelled;
+                    }
+                    _ => return Err(io::Error::other("unexpected result")),
+                }
+                self.outcome = status.to_string();
+                self.summary = summary.to_string();
+                self.evidence = evidence.to_string();
+                body = summary;
+            }
+            ("verify", Result, []) if !worker && !owner && actor != "system" => {
+                self.state = Verified;
+                to = self.origin.clone();
+                kind = "verified";
+            }
+            _ => return Err(io::Error::other("wrong actor, arguments or task state")),
+        }
+        self.event(at, kind, actor, &to, body);
+        Ok(())
+    }
+}
+
+fn store_at(dir: &Path) -> io::Result<(File, Store)> {
+    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let meta = fs::symlink_metadata(dir)?;
+    check(
+        meta.is_dir() && meta.permissions().mode() & 0o077 == 0,
+        "expected private state directory",
+    )?;
+    let lock = journal::lock_state(dir)?;
+    let path = dir.join("flow-v1.json");
+    let db = match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Store::default(),
+        Err(e) => return Err(e),
+        Ok(m) => {
+            check(
+                m.is_file() && m.permissions().mode() & 0o077 == 0,
+                "expected private ledger",
+            )?;
+            serde_json::from_reader(File::open(path)?)?
+        }
+    };
+    Ok((lock, db))
+}
+fn save(dir: &Path, lock: &File, db: &Store) -> io::Result<()> {
+    let temp = dir.join(format!(".flow-{}-{}", std::process::id(), now()));
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temp)?;
+    serde_json::to_writer(&mut f, db)?;
+    f.write_all(b"\n")?;
+    f.sync_all()?;
+    fs::rename(temp, dir.join("flow-v1.json"))?;
+    lock.sync_all()
+}
+fn muted(hours: [u8; 2], hour: u8) -> bool {
+    let [from, to] = hours;
+    if from <= to {
+        (from..to).contains(&hour)
+    } else {
+        hour >= from || hour < to
+    }
+}
+
+// Snapshot failure clears eligibility even if an earlier status was idle.
+struct Scan {
+    at: u64,
+    rows: Vec<Row>,
+}
+impl Scan {
+    fn take(mux: &Mux, pins: Vec<&Pin>) -> Self {
+        let at = now();
+        Self {
+            at,
+            rows: super::scan_inventory(mux, Some(&pins))
+                .map(|i| i.panes)
+                .unwrap_or_default(),
+        }
+    }
+    fn live(&self, pin: &Pin) -> Option<&Row> {
+        self.rows.iter().find(|r| &r.pin == pin && r.available)
+    }
+    fn stale(&self, pin: &Pin) -> bool {
+        self.live(pin).is_none() || now().checked_sub(self.at).is_none_or(|age| age > STALE)
+    }
+    fn ready(&self, w: &Worker) -> bool {
+        w.enabled
+            && !self.stale(&w.pin)
+            && self
+                .live(&w.pin)
+                .is_some_and(|r| r.safe_idle && r.task.is_empty())
+    }
+}
+impl Store {
+    fn available(&self, w: &Worker) -> bool {
+        !self
+            .jobs
+            .iter()
+            .any(|j| j.holds_slot() && j.pin.as_ref() == Some(&w.pin))
+    }
+    fn dispatch(&mut self, project: &str, scan: &Scan, mux: &Mux) -> io::Result<()> {
+        for i in 0..self.jobs.len() {
+            let j = &self.jobs[i];
+            if j.project != project || j.state != Waiting {
+                continue;
+            }
+            if let Some(w) = self.workers.iter().find(|w| {
+                w.project == project
+                    && w.skill == j.skill
+                    && w.name != j.origin
+                    && scan.ready(w)
+                    && self.available(w)
+            }) {
+                if w.confirm(mux) {
+                    self.jobs[i].assign(w, now());
+                }
+            }
+        }
+        Ok(())
+    }
+    fn mail(&self, project: &str, name: &str, at: u64) -> Value {
+        let mut items = vec![];
+        for j in self.jobs.iter().filter(|j| j.project == project) {
+            let cursor = j.read.get(name).copied().unwrap_or(0);
+            for e in &j.events {
+                if e.to == name && e.seq > cursor {
+                    items.push(json!({"id":j.id,"attempt":j.attempt,"title":j.title,"event":e,"state":j.state}));
+                }
+            }
+        }
+        let quiet = self
+            .quiet
+            .get(&format!("{project}/{name}"))
+            .is_some_and(|hours| muted(*hours, ((at / 3600000) % 24) as u8));
+        json!({"unread":items.len(),"quiet":quiet,"items":items})
+    }
+    fn report(&self, project: &str, scan: &Scan) -> Value {
+        let at = now();
+        let workers: Vec<_> = self
+            .workers
+            .iter()
+            .filter(|w| w.project == project)
+            .map(|w| {
+                let row = scan.live(&w.pin);
+                json!({"name":w.name,"server":w.pin.server,"pane":w.pin.id(),"skill":w.skill,"enabled":w.enabled,
+              "source":row.map(|r|r.source.as_str()).unwrap_or("disconnected"),
+              "sampled_ms":scan.at,"age_ms":at.saturating_sub(scan.at),"stale":scan.stale(&w.pin),
+              "eligible":scan.ready(w)&&self.available(w),
+              "state":row.map(|r|r.state.as_str()).unwrap_or("offline"),
+              "unread":self.mail(project,&w.name,at)["unread"]})
+            })
+            .collect();
+        let jobs:Vec<_>=self.jobs.iter().filter(|j|j.project==project).map(|j|
+            json!({"id":j.id,"title":j.title,"worker":j.worker,"attempt":j.attempt,"state":j.state,
+            "overdue":j.overdue(at),"origin":j.origin,"skill":j.skill,"outcome":j.outcome})
+        ).collect();
+        json!({"project":project,"workers":workers,"jobs":jobs})
+    }
+}
+
+impl Store {
+    fn scan(&self, mux: &Mux, project: &str) -> Scan {
+        Scan::take(
+            mux,
+            self.workers
+                .iter()
+                .filter(|w| w.project == project)
+                .map(|w| &w.pin)
+                .collect(),
+        )
+    }
+}
+
+impl Worker {
+    fn confirm(&self, mux: &Mux) -> bool {
+        let scan = Scan::take(mux, vec![&self.pin]);
+        scan.ready(self) && check_target(mux, &self.pin).is_ok() && !scan.stale(&self.pin)
+    }
+}
+
+pub(super) fn empty_composer(kind: &str, screen: &str) -> bool {
+    let tail: Vec<_> = screen
+        .lines()
+        .rev()
+        .filter(|s| !s.trim().is_empty())
+        .take(12)
+        .collect();
+    if tail.iter().any(|s| {
+        let line = s.to_ascii_lowercase();
+        line.contains("queued")
+            || line.contains("esc to interrupt")
+            || line.contains("tab to queue")
+    }) || crate::detect::classify(kind, screen, "").0 != "idle"
+    {
+        return false;
+    }
+    match kind {
+        "codex" => tail
+            .iter()
+            .take(6)
+            .find(|s| s.starts_with('›'))
+            .is_some_and(|row| {
+                *row == "› Ask Codex to do anything" || crate::detect::side_placeholder(row)
+            }),
+        "claude" => tail.windows(3).any(|rows| {
+            let border = |s: &str| s.starts_with("────") && s.chars().all(|c| c == '─');
+            border(rows[0]) && matches!(rows[1], "❯" | "❯ ") && border(rows[2])
+        }),
+        _ => false,
+    }
+}
+
+fn execute(mux: &Mux, project: &str, args: &[&str]) -> io::Result<Value> {
+    session_name(project)?;
+    let dir = journal::directory()?;
+    for _ in 0..4 {
+        let (lock, mut db) = store_at(&dir)?;
+        drop(lock);
+        let before = serde_json::to_vec(&db)?;
+        let out = evaluate(mux, project, args, &mut db)?;
+        if serde_json::to_vec(&db)? == before {
+            return Ok(out);
+        }
+        // Scans and confirmations run outside the directory lock. Re-evaluate
+        // a competing mutation against current state before reporting success.
+        let (lock, current) = store_at(&dir)?;
+        if serde_json::to_vec(&current)? == before {
+            save(&dir, &lock, &db)?;
+            return Ok(out);
+        }
+    }
+    Err(io::Error::other(
+        "Flow ledger changed repeatedly; retry the command",
+    ))
+}
+
+fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Result<Value> {
+    let at = now();
+    let out = match args {
+        ["enroll", name, skill, pane] => {
+            session_name(name)?;
+            session_name(skill)?;
+            check(*name != "system", "reserved worker name")?;
+            let rows = inventory(mux)?.panes;
+            let mut matched = rows.iter().filter(|r| r.available && r.pin.id() == *pane);
+            let row = matched
+                .next()
+                .ok_or_else(|| io::Error::other("no live pane"))?;
+            check(matched.next().is_none(), "ambiguous linked pane")?;
+            check(
+                !db.jobs
+                    .iter()
+                    .any(|j| j.project == project && j.worker == *name && j.holds_slot()),
+                "worker has an active task",
+            )?;
+            check_target(mux, &row.pin)?;
+            db.workers
+                .retain(|w| w.project != project || w.name != *name);
+            let w = Worker {
+                project: project.into(),
+                name: name.to_string(),
+                skill: skill.to_string(),
+                pin: row.pin.clone(),
+                enabled: true,
+            };
+            let reply = json!(&w);
+            db.workers.push(w);
+            reply
+        }
+        [op @ ("pause" | "resume"), name] => {
+            let w = db
+                .workers
+                .iter_mut()
+                .find(|w| w.project == project && w.name == *name)
+                .ok_or_else(|| io::Error::other("unknown worker"))?;
+            if *op == "resume" {
+                check_target(mux, &w.pin)?;
+            }
+            w.enabled = *op == "resume";
+            json!(w)
+        }
+        ["retry", old, owner, attempt, id] => {
+            session_name(id)?;
+            let original = db
+                .jobs
+                .iter()
+                .find(|j| j.project == project && j.id == *old)
+                .ok_or_else(|| io::Error::other("unknown original task"))?;
+            check(
+                original.origin == *owner
+                    && original.attempt.to_string() == *attempt
+                    && (matches!(original.state, Cancelled | Declined)
+                        || (original.state == Verified && original.outcome != "ok")),
+                "retry requires the origin and a closed unsuccessful attempt",
+            )?;
+            if let Some(existing) = db.jobs.iter().find(|j| {
+                j.project == project && (j.id == *id || j.previous.as_deref() == Some(old))
+            }) {
+                check(
+                    existing.id == *id && existing.previous.as_deref() == Some(old),
+                    "conflicting retry",
+                )?;
+                return Ok(json!(existing));
+            }
+            let mut job = Job::new(project, id, owner, &original.skill, &original.title, at);
+            job.previous = Some(old.to_string());
+            job.attempt = original
+                .attempt
+                .checked_add(1)
+                .ok_or_else(|| io::Error::other("attempt overflow"))?;
+            db.jobs.push(job);
+            db.dispatch(project, &db.scan(mux, project), mux)?;
+            json!(db.jobs.last())
+        }
+        ["submit", id, origin, skill, title] => {
+            session_name(id)?;
+            session_name(origin)?;
+            session_name(skill)?;
+            text(title, 120)?;
+            check(*origin != "system", "reserved origin")?;
+            if let Some(j) = db.jobs.iter().find(|j| j.project == project && j.id == *id) {
+                check(
+                    j.previous.is_none()
+                        && j.origin == *origin
+                        && j.skill == *skill
+                        && j.title == *title,
+                    "request ID conflict",
+                )?;
+                return Ok(json!(j));
+            }
+            db.jobs
+                .push(Job::new(project, id, origin, skill, title, at));
+            db.dispatch(project, &db.scan(mux, project), mux)?;
+            json!(db.jobs.last())
+        }
+        [op @ ("status" | "tick")] => {
+            let scan = db.scan(mux, project);
+            if *op == "status" {
+                return Ok(db.report(project, &scan));
+            }
+            for j in db.jobs.iter_mut().filter(|j| j.project == project) {
+                j.tick(at);
+            }
+            db.dispatch(project, &scan, mux)?;
+            db.report(project, &scan)
+        }
+        ["mail", name] => {
+            session_name(name)?;
+            return Ok(db.mail(project, name, at));
+        }
+        ["quiet", name, from, to] => {
+            session_name(name)?;
+            let hours = [from.parse().unwrap_or(24), to.parse().unwrap_or(24)];
+            check(hours.iter().all(|h| *h < 24), "expected UTC hours 0 to 23")?;
+            db.quiet.insert(format!("{project}/{name}"), hours);
+            json!(hours)
+        }
+        ["jump", name] => {
+            let w = db
+                .workers
+                .iter()
+                .find(|w| w.project == project && w.name == *name)
+                .ok_or_else(|| io::Error::other("unknown worker"))?;
+            check_target(mux, &w.pin)?;
+            let mut selected = mux.clone();
+            selected.anchor = Some(format!("${}:", w.pin.session));
+            selected.focus(&w.pin.id())?;
+            return Ok(json!({"pane":w.pin.id()}));
+        }
+        [op, id, rest @ ..] => {
+            let j = db
+                .jobs
+                .iter_mut()
+                .find(|j| j.project == project && j.id == *id)
+                .ok_or_else(|| io::Error::other("unknown task in project"))?;
+            match (*op, rest) {
+                ("show", []) => return Ok(json!(j)),
+                ("read", [actor, seq]) => {
+                    let n = seq.parse::<usize>().unwrap_or(0);
+                    check(
+                        j.events.iter().any(|e| e.to == *actor && e.seq == n),
+                        "no such notification",
+                    )?;
+                    let last = j.read.entry(actor.to_string()).or_default();
+                    *last = (*last).max(n);
+                }
+                (_, [actor, attempt, params @ ..]) => {
+                    if matches!(*op, "started" | "accept") {
+                        let w = db
+                            .workers
+                            .iter()
+                            .find(|w| {
+                                w.project == project
+                                    && w.name == *actor
+                                    && Some(&w.pin) == j.pin.as_ref()
+                            })
+                            .ok_or_else(|| io::Error::other("worker changed"))?;
+                        check(w.confirm(mux), "worker no longer idle or permitted")?;
+                    }
+                    j.advance(op, actor, attempt, params, now())?;
+                }
+                _ => return Err(io::Error::other(HELP)),
+            }
+            json!(j)
+        }
+        _ => return Err(io::Error::other(HELP)),
+    };
+    Ok(out)
+}
+
+// The only autonomous action is an explicitly enrolled, read-only inventory.
+// Work is never constructed from a title, answer or result.
+fn inventory_once(mux: &Mux, project: &str, name: &str) -> io::Result<()> {
+    let dir = journal::directory()?;
+    let (lock, mut db) = store_at(&dir)?;
+    drop(lock);
+    let before = serde_json::to_vec(&db)?;
+    let w = db
+        .workers
+        .iter()
+        .find(|w| w.project == project && w.name == name && w.skill == "inventory")
+        .ok_or_else(|| io::Error::other("serve requires an enrolled inventory worker"))?;
+    check(w.enabled, "worker paused")?;
+    let Some(j) = db.jobs.iter_mut().find(|j| {
+        j.project == project && j.worker == name && j.skill == "inventory" && j.state == Recorded
+    }) else {
+        return Ok(());
+    };
+    let pin = w.pin.clone();
+    if j.pin.as_ref() != Some(&pin) || !w.confirm(mux) {
+        return Ok(());
+    }
+    let attempt = j.attempt.to_string();
+    let id = j.id.clone();
+    for action in ["seen", "accept", "started"] {
+        j.advance(action, name, &attempt, &[], now())?;
+    }
+    let (lock, current) = store_at(&dir)?;
+    if serde_json::to_vec(&current)? != before {
+        return Ok(());
+    }
+    save(&dir, &lock, &db)?;
+    drop(lock);
+    let result = inventory(mux).and_then(|snap| {
+        check_target(mux, &pin)?;
+        Ok(format!("{} panes observed", snap.panes.len()))
+    });
+    let (status, summary) = match result {
+        Ok(s) => ("ok", s),
+        Err(_) => ("failed", "Inventory unavailable".to_owned()),
+    };
+    execute(
+        mux,
+        project,
+        &[
+            "result",
+            &id,
+            name,
+            &attempt,
+            status,
+            &summary,
+            &format!("pane/{}@{}", pin.encode(), now()),
+        ],
+    )?;
+    Ok(())
+}
+
+fn monitor(mux: &Mux, project: &str, mode: &str, name: &str, seconds: &str) -> io::Result<()> {
+    session_name(name)?;
+    let duration = seconds.parse::<u64>().unwrap_or(0);
+    check((1..=3600).contains(&duration), "choose 1 to 3600 seconds")?;
+    if mode == "serve" {
+        let (_lock, db) = store_at(&journal::directory()?)?;
+        check(
+            db.workers.iter().any(|w| {
+                w.project == project && w.name == name && w.enabled && w.skill == "inventory"
+            }),
+            "serve requires an enabled inventory worker",
+        )?;
+    }
+    let end = Instant::now() + Duration::from_secs(duration);
+    let mut announced = std::collections::HashSet::new();
+    while Instant::now() < end {
+        execute(mux, project, &["tick"])?;
+        if mode == "serve" && Instant::now() < end {
+            inventory_once(mux, project, name)?;
+        }
+        let mail = execute(mux, project, &["mail", name])?;
+        if mail["quiet"] == false {
+            for item in mail["items"].as_array().unwrap() {
+                let key = (item["id"].to_string(), item["event"]["seq"].as_u64());
+                if announced.insert(key) {
+                    writeln!(io::stdout().lock(), "{item}")?;
+                }
+            }
+        }
+        thread::sleep(Duration::from_secs(1).min(end.saturating_duration_since(Instant::now())));
+    }
+    Ok(())
+}
+fn display(data: &Value) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    let s = |v: &Value| super::clean(v.as_str().unwrap_or(""));
+    writeln!(
+        out,
+        "KOVAN  /  {}\n\n  WORKER        STATUS       MAIL   SKILL",
+        s(&data["project"])
+    )?;
+    for w in data["workers"]
+        .as_array()
+        .ok_or_else(|| io::Error::other("no worker list"))?
+    {
+        let mark = if w["eligible"] == true { "+" } else { " " };
+        writeln!(
+            out,
+            "{mark} {:<13} {:<12} {:>4}   {}",
+            s(&w["name"]),
+            s(&w["state"]),
+            w["unread"].to_string(),
+            s(&w["skill"])
+        )?;
+    }
+    writeln!(out, "\n  TASK          STATE         OWNER          TITLE")?;
+    for j in data["jobs"]
+        .as_array()
+        .ok_or_else(|| io::Error::other("no task list"))?
+    {
+        let state = if j["overdue"] == true {
+            "overdue".to_string()
+        } else {
+            s(&j["state"])
+        };
+        writeln!(
+            out,
+            "  {:<13} {:<13} {:<14} {}",
+            s(&j["id"]),
+            state,
+            s(&j["worker"]),
+            s(&j["title"])
+        )?;
+    }
+    Ok(())
+}
+pub(super) fn receive(mux: &Mux) -> io::Result<()> {
+    let args: Vec<String> = serde_json::from_reader(io::stdin().lock().take(16384))?;
+    let words: Vec<_> = args.iter().map(String::as_str).collect();
+    let [project, cmd @ ..] = words.as_slice() else {
+        return Err(io::Error::other(HELP));
+    };
+    check(!matches!(cmd.first(), Some(&"jump")), "focus is local only")?;
+    let result = execute(mux, project, cmd);
+    let mut value = match result {
+        Ok(row) => json!({"version":1,"reply":row}),
+        Err(e) => json!({"version":1,"refused":e.kind().to_string()}),
+    };
+    value["request"] = json!(args);
+    serde_json::to_writer(io::stdout().lock(), &value)?;
+    Ok(())
+}
+pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
+    if args.is_empty() || args == ["--help"] {
+        println!("{HELP}");
+        return Ok(());
+    }
+    let (host, args) = if let ["--via", file, name, rest @ ..] = args {
+        let h = load(file)?
+            .into_iter()
+            .find(|m| m.name == *name)
+            .ok_or_else(|| io::Error::other("unknown coordinator"))?;
+        (Some(h), rest)
+    } else {
+        (None, args)
+    };
+    let [project, action @ ..] = args else {
+        return Err(io::Error::other(HELP));
+    };
+    let desk = action == ["desk"];
+    if desk && host.is_none() && io::stdin().is_terminal() && io::stdout().is_terminal() {
+        return desk::run(project, |cmd| execute(mux, project, cmd));
+    }
+    let action = if desk { &["status"][..] } else { action };
+    let data = if let Some(host) = host {
+        let input = serde_json::to_vec(&[&[*project], action].concat())?;
+        check(input.len() < 16384, "oversized request")?;
+        let unknown =
+            || io::Error::other("delivery unconfirmed; inspect the same task ID before retrying");
+        let receipt = host
+            .request("machine-flow", None, Some(input.clone()))
+            .map_err(|_| unknown())?;
+        let mut v: Value = serde_json::from_slice(&receipt).map_err(|_| unknown())?;
+        if v["version"] != 1 || serde_json::to_vec(&v["request"])? != input {
+            return Err(unknown());
+        }
+        if v.get("refused").is_some() {
+            return Err(io::Error::other("coordinator refused request"));
+        }
+        if v.get("reply").is_none() {
+            return Err(unknown());
+        }
+        let reply = v["reply"].take();
+        if matches!(
+            action.first(),
+            Some(
+                &("submit"
+                    | "retry"
+                    | "show"
+                    | "seen"
+                    | "read"
+                    | "accept"
+                    | "decline"
+                    | "started"
+                    | "heartbeat"
+                    | "ask"
+                    | "answer"
+                    | "cancel"
+                    | "stopped"
+                    | "verify"
+                    | "result")
+            )
+        ) {
+            let id = if action[0] == "retry" {
+                action.last()
+            } else {
+                action.get(1)
+            };
+            if reply["project"] != *project || reply["id"].as_str() != id.copied() {
+                return Err(unknown());
+            }
+        }
+        reply
+    } else if let [mode @ ("watch" | "serve"), name, seconds] = action {
+        return monitor(mux, project, mode, name, seconds);
+    } else {
+        execute(mux, project, action)?
+    };
+    if desk {
+        display(&data)
+    } else {
+        writeln!(io::stdout().lock(), "{data}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn accepted() -> Job {
+        let mut job = Job::new("studio", "docs", "author", "review", "Docs", 1);
+        job.assign(
+            &Worker {
+                project: "studio".into(),
+                name: "reader".into(),
+                skill: "review".into(),
+                pin: Pin::parse("1.2.3.4.5.6").unwrap(),
+                enabled: true,
+            },
+            2,
+        );
+        job.advance("seen", "reader", "1", &[], 3).unwrap();
+        job.advance("accept", "reader", "1", &[], 4).unwrap();
+        job
+    }
+    #[test]
+    fn an_expired_acceptance_cannot_supply_a_result_without_a_start() {
+        let mut job = accepted();
+        job.tick(4 + LEASE);
+        assert_eq!(job.state, Uncertain);
+        let before = serde_json::to_value(&job).unwrap();
+        let error = job
+            .advance(
+                "result",
+                "reader",
+                "1",
+                &["ok", "Reviewed", "ref"],
+                5 + LEASE,
+            )
+            .unwrap_err();
+        assert_eq!(error.to_string(), "missing worker start");
+        assert_eq!(serde_json::to_value(&job).unwrap(), before);
+
+        let mut started = accepted();
+        started.advance("started", "reader", "1", &[], 5).unwrap();
+        started.tick(5 + LEASE);
+        assert_eq!(started.state, Uncertain);
+        started
+            .advance(
+                "result",
+                "reader",
+                "1",
+                &["ok", "Reviewed", "ref"],
+                6 + LEASE,
+            )
+            .unwrap();
+        assert_eq!(started.state, Result);
+    }
+
+    #[test]
+    fn no_action_on_ambiguous_input() {
+        let claude = "──────────────\n❯ \n──────────────\n? for shortcuts";
+        assert!(empty_composer("claude", claude));
+        assert!(!empty_composer(
+            "claude",
+            &claude.replace("❯ ", "❯ unfinished draft")
+        ));
+        let screen="› Ask Codex to do anything\nGPT-6.x Astra · demo · medium\n← to return · ? for shortcuts";
+        assert!(empty_composer("codex", screen));
+        let side = screen.replace("anything", "anything   │").replace(
+            "← to return · ? for shortcuts",
+            "← for agents · ^/ for side",
+        );
+        assert!(empty_composer("codex", &side));
+        assert!(!empty_composer(
+            "codex",
+            &side.replace("anything", "anything draft")
+        ));
+        for changed in [
+            format!("Queued messages\n{screen}"),
+            screen.replace("anything", "anything  "),
+            screen.replace("Ask Codex to do anything", "work in progress"),
+        ] {
+            assert!(!empty_composer("codex", &changed));
+        }
+        assert!(!empty_composer("unknown", screen));
+    }
+    #[test]
+    fn accepted_is_not_a_start() {
+        let mut job = accepted();
+        job.tick(4 + LEASE);
+        assert_eq!(job.state, Uncertain);
+        assert!(job
+            .advance("started", "reader", "1", &[], 5 + LEASE)
+            .is_err());
+        job.advance("cancel", "author", "1", &[], 6 + LEASE)
+            .unwrap();
+        assert_eq!(job.state, Cancelled);
+        assert!(!job.holds_slot());
+    }
+    #[test]
+    fn slow_job_alerts_once_and_late_result_cannot_reopen() {
+        let mut job = accepted();
+        job.advance("started", "reader", "1", &[], 5).unwrap();
+        job.advance("heartbeat", "reader", "1", &[], 4 + LEASE)
+            .unwrap();
+        job.tick(2 * LEASE + 3);
+        assert_eq!(job.state, Running);
+        job.tick(2 * LEASE + 4);
+        job.tick(2 * LEASE + 5);
+        assert_eq!(job.events.iter().filter(|e| e.kind == "stalled").count(), 1);
+        assert!(job.holds_slot());
+        job.advance("cancel", "author", "1", &[], 2 * LEASE + 6)
+            .unwrap();
+        assert_eq!(job.state, Cancelling);
+        assert!(job.holds_slot());
+        job.advance("stopped", "reader", "1", &[], 2 * LEASE + 7)
+            .unwrap();
+        job.advance(
+            "result",
+            "reader",
+            "1",
+            &["partial", "partial result", "log"],
+            2 * LEASE + 8,
+        )
+        .unwrap();
+        assert_eq!(job.state, Cancelled);
+        assert_eq!(job.events.last().unwrap().kind, "late_result");
+        assert!(!job.holds_slot());
+    }
+    #[test]
+    fn quiet_hours_wrap_utc_midnight() {
+        for hour in 0..24 {
+            assert_eq!(muted([21, 7], hour), !(7..21).contains(&hour));
+            assert_eq!(muted([7, 21], hour), (7..21).contains(&hour));
+            assert!(!muted([0, 0], hour));
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn no_completion_before_start_and_no_time_reversal() {
+    let mut job = Job::new("demo", "edit", "author", "review", "Report", 100);
+    job.worker = "reviewer".into();
+    job.state = Accepted;
+    job.heartbeat_ms = 100;
+    assert!(job
+        .advance("result", "reviewer", "1", &["ok", "done", "ref"], 101)
+        .is_err());
+    assert!(job.advance("started", "reviewer", "1", &[], 99).is_err());
+    assert_eq!(job.state, Accepted);
+    assert!(job.outcome.is_empty());
+}
