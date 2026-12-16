@@ -2,9 +2,12 @@
 
 # The desk
 
+> [!IMPORTANT]
+> **Shared tmux server?** Use `kovan -S /absolute/socket desk --groups teams.toml --monitor` with your own socket path and groups file. This mode never attaches. In alpha.2 an attached read-only desk can interrupt input from other tools. See [issue #17](https://github.com/umitkacar/KOVAN/issues/17). The offline demo uses a private server.
+
 The desk is KOVAN's desktop view: a narrow **rail** on the left that lists every pane on a tmux server, and a **live tmux client** on the right. Select a pane in the rail and the right side switches to it. The rail never moves, so you always see which agents are working, waiting or finished.
 
-**The desk is read-only by default.** The right side shows the selected pane live, but ignores typing and never resizes your windows. Add `--interactive` to type there, on a server that only you use.
+**The desk is read-only by default.** The right side shows the selected pane live, ignores typing and requests the tmux `ignore-size` flag. Add `--interactive` to type there, on a server that only you use.
 
 ```text
 ┌─────────────────────────────┬────────────────────────────────────────┐

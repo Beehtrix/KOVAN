@@ -137,6 +137,9 @@ After acceptance, go to the destination pane and give the agent its instructions
 
 ## 5. Keep everything in one rail
 
+> [!IMPORTANT]
+> **Shared tmux server?** Use `kovan -S /absolute/socket desk --groups teams.toml --monitor` with your own socket path and groups file. This mode never attaches. In alpha.2 an attached read-only desk can interrupt input from other tools. See [issue #17](https://github.com/umitkacar/KOVAN/issues/17). The offline demo uses a private server.
+
 When you have several sessions, the desk keeps one navigation rail on the left and a live view of the selected pane on the right. Run it from a regular terminal outside tmux, at least 60 columns wide:
 
 ```sh
@@ -146,7 +149,7 @@ kovan -L kovan desk --interactive   # your own server: type on the right
 
 Press **F9** to focus the rail, select any pane and press **Enter**. Press **F10** to return to the terminal. Press **q** in the rail to close the desk. Your sessions keep running.
 
-The plain desk is **read-only**: typing on the right is ignored and your window sizes never change. If no other terminal is attached to that server, it shows only the rail and attaches nothing, so keep the session attached in another window to watch it here. Use `--interactive` to type, on a server that only you use. Group panes by team with a TOML file. See [The desk](desk.md).
+The plain desk is **read-only**: typing on the right is ignored and the desk requests `ignore-size`. If the last normal client disconnects, check the source dimensions again. If no other terminal is attached to that server, it shows only the rail and attaches nothing, so keep the session attached in another window to watch it here. Use `--interactive` to type, on a server that only you use. Group panes by team with a TOML file. See [The desk](desk.md).
 
 ### Pick a real workspace
 

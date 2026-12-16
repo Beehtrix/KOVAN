@@ -180,6 +180,9 @@ The examples use their own `kovan-demo` socket and `demo` session. Reserve that 
 
 ### One window, two surfaces
 
+> [!IMPORTANT]
+> **Shared tmux server?** Use `kovan -S /absolute/socket desk --groups teams.toml --monitor` with your own socket path and groups file. This mode never attaches. In alpha.2 an attached read-only desk can interrupt input from other tools. See [issue #17](https://github.com/umitkacar/KOVAN/issues/17). The offline demo uses a private server.
+
 Use `kovan` to pick a terminal. The team list stays on the left. A single-server desk opens read-only by default. If no normal client supplies a size, KOVAN shows a monitor without attaching. The source process and pane IDs stay intact. On a personal server, choose `desk --interactive` for typing. The managed activity configuration disables that option on the configured socket.
 
 - **F9** moves focus to the rail. Type **/** to search and **Enter** to switch. **F10** returns to the terminal.
