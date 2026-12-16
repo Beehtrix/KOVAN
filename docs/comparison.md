@@ -117,7 +117,7 @@ These are design differences, not measured leads. We have not run matched speed 
 - **Restart recovery depth.** KOVAN's Continuity B rests on restoring a recorded task title into an empty pane. Herdr and Orca restore the whole layout and scrollback; Orca keeps agents alive across an app quit. KOVAN loses pane layout, lanes and task titles when the tmux server dies.
 - **Pull request creation.** KOVAN reads pull requests; Orca drafts them and T3 Code opens, reviews and merges them.
 - **Agent launch.** In the [launch check outside the score](competition.md#can-i-start-an-agent-with-a-task), cmux starts an agent with an initial prompt in one TUI command and T3 Code starts a thread with a message. Herdr launches into a prepared shell pane and Orca starts a worker from an existing task. KOVAN's `start` opens a workspace; starting the agent and giving it the task are separate steps for the operator ([backlog](BACKLOG.md)).
-- **Distribution.** KOVAN is built from source (`cargo` and `make install`). The others offer installers, Homebrew, AppImage or app stores.
+- **Distribution.** KOVAN has a [source installer and local package targets](install.md). A tested local artifact does not establish that a signed public download is available.
 - **Platforms and field evidence.** KOVAN's machine desk is proven on two Linux computers; macOS and failure during typing are untested. The integrated browser is Linux only.
 
 ## Roadmap to lead

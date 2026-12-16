@@ -52,6 +52,16 @@ PREFIX ?= $(HOME)/.local
 install: rust
 	bash scripts/install.sh "$(OUT)/release/kovan" "$(PREFIX)"
 
+.PHONY: package deb check-package check-deb
+package deb: check-vendor rust
+	python3 -IB scripts/package.py "$(OUT)" $@
+
+check-package: package
+	bash tests/package.sh "$(OUT)"
+
+check-deb: package deb
+	bash tests/package.sh "$(OUT)" deb
+
 demo: rust
 	"$(OUT)/release/kovan" demo
 

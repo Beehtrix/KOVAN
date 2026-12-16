@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Only disposable homes, files and tmux sessions. Never install into the host.
+set -euo pipefail
+unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
+out=${1:?build directory}
+version=$(awk -F '"' '/^version = "/ {print $2; exit}' Cargo.toml)
+name="kovan-$version-$(uname -s)-$(uname -m)"
+testroot=$(mktemp -d "${TMPDIR:-/tmp}/kv-pkg.XXXXXX")
+export HOME="$testroot" XDG_STATE_HOME="$testroot/state" SHELL=/bin/sh
+socket="$testroot/t"
+core="$out/core/tmux"
+trap 'if [[ -S $socket ]]; then "$core" -S "$socket" kill-session -t "=lab"; fi' EXIT
+verify() {
+    if command -v sha256sum >/dev/null; then sha256sum -c "$1"; else shasum -a 256 -c "$1"; fi
+}
+check_pair() {
+    local prefix=$1
+    cmp "$out/release/kovan" "$prefix/bin/kovan"
+    cmp "$core" "$prefix/lib/kovan/tmux"
+    [[ $("$prefix/lib/kovan/tmux" -V) == 'tmux 3.8a' ]]
+    [[ $("$prefix/bin/kovan" --version) == "$("$out/release/kovan" --version)" ]]
+    "$prefix/bin/kovan" -S "$socket" -t lab list | jq -e 'length == 1' >/dev/null
+    cmp LICENSE "$prefix/share/doc/kovan/$version/LICENSE"
+    cmp vendor/tmux/COPYING "$prefix/share/doc/kovan/$version/vendor/tmux/COPYING"
+}
+"$core" -S "$socket" -f /dev/null new-session -d -s lab /bin/cat
+(cd "$out/dist" && verify "$name.tar.gz.sha256")
+tar -xzf "$out/dist/$name.tar.gz" -C "$testroot"
+bundle="$testroot/$name"
+prefix="$testroot/with spaces"
+"$bundle/Install.command" "$prefix"
+"$bundle/Install.command" "$prefix" >/dev/null
+check_pair "$prefix"
+grep -q '=== crossterm ' "$prefix/share/doc/kovan/$version/licenses/Cargo-notices.txt"
+printf 'changed' >> "$bundle/release/kovan"
+if "$bundle/Install.command" "$testroot/bad" > "$testroot/log" 2>&1; then exit 1; fi
+[[ ! -e $testroot/bad ]]
+printf 'unsupported-architecture\n' > "$bundle/PLATFORM"
+if "$bundle/Install.command" "$testroot/wrong" > "$testroot/log" 2>&1; then exit 1; fi
+grep -q 'unsupported-architecture' "$testroot/log"
+[[ ! -e $testroot/wrong ]]
+echo 'PASS archive, notices, installed client, repeat installation and corrupt payload refusal'
+if [[ ${2:-} == deb ]]; then
+    file="kovan_${version/-/\~}-1_$(dpkg --print-architecture).deb"
+    (cd "$out/dist" && verify "$file.sha256")
+    dpkg-deb --extract "$out/dist/$file" "$testroot/deb"
+    dpkg-deb -f "$out/dist/$file" Depends | grep -q libevent
+    check_pair "$testroot/deb/usr"
+    grep -q '=== crossterm ' "$testroot/deb/usr/share/doc/kovan/copyright"
+    [[ -z $(find "$testroot/deb" -perm -0022 -print -quit) ]]
+    echo 'PASS deb metadata, extracted executable pair and directory permissions'
+fi

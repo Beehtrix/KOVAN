@@ -47,20 +47,21 @@ One agent needs a design decision. Another is running tests. A third has finishe
 
 **0.9 desktop candidate** · [Task coordination](docs/flow.md) · [Machine desk and setup](docs/machines.md) · [Coordination backlog](docs/BACKLOG.md)
 
-Use this candidate's checkout for the commands below. Check the installed version with `kovan --version`. The desktop works without a hosted account or a team service.
+**[Install on Ubuntu or macOS](docs/install.md)** · [Native archive](docs/install.md#install-a-native-archive) · [Ubuntu package](docs/install.md#install-a-local-ubuntu-package)
 
 Use a regular terminal outside tmux. You need **Rust 1.89+**, Cargo, Git, make, a C compiler, pkg-config, bison, and the libevent and ncurses development files. KOVAN builds its own tmux 3.8a client from the source snapshot in this repository.
 
 ```sh
-git clone https://github.com/umitkacar/KOVAN.git
+git clone --depth 1 https://github.com/umitkacar/KOVAN.git
 cd KOVAN
-cargo fetch --locked
-make
-export PATH="$PWD/target/release:$PATH"
+bash Install.command
+export PATH="$HOME/.local/bin:$PATH"
 kovan demo
 ```
 
-The initial Cargo fetch prepares the Rust dependencies. You can skip it on a machine with a populated Cargo cache. Both the Make build and the demo run offline. Keep `target/core/tmux` next to the release directory when moving the build. For the browser tour, open [docs/index.html](docs/index.html) from this checkout with its adjacent media folder. Try the sidebar, play the film or step through an animated task handoff. The GitHub file viewer displays HTML source. [Export the whole tour as a single offline file](docs/examples.md#take-the-tour-offline) with `python3 scripts/build-tour.py`. [See a preview](docs/preview.png).
+The installer fetches locked dependencies, builds both programs and installs them under `~/.local`. To try KOVAN from a checkout without installing, follow the [local build steps](docs/getting-started.md#build-a-matching-pair).
+
+For the browser tour, open [docs/index.html](docs/index.html) from this checkout with its adjacent media folder. Try the sidebar, play the film or step through an animated task handoff. The GitHub file viewer displays HTML source. [Export the whole tour as a single offline file](docs/examples.md#take-the-tour-offline) with `python3 scripts/build-tour.py`. [See a preview](docs/preview.png).
 
 | Where you are | Run | What happens |
 | --- | --- | --- |
@@ -149,6 +150,7 @@ On the 20-check scale, which adds a mobile client, the same evidence gives KOVAN
 | --- | --- |
 | Watch the tour or run a handoff | [Demo video](docs/media/kovan-tour.mp4) · [Examples](docs/examples.md) |
 | Build KOVAN and run a first session | [Getting started](docs/getting-started.md) |
+| Install from source or use a native package | [Installation guide](docs/install.md) |
 | Use the rail, the read-only desk and groups | [The desk](docs/desk.md) |
 | Look up a key on any screen | [Keyboard reference](docs/keyboard.md) |
 | Coordinate different agents and review a handoff | [Workflows](docs/workflows.md) |
@@ -161,7 +163,7 @@ On the 20-check scale, which adds a mobile client, the same evidence gives KOVAN
 | Reproduce the checks and give usability feedback | [Validation guide](docs/testing.md) · [Two-computer network test](docs/network-test.md) |
 | Understand product decisions | [Master guide](docs/MASTER-GUIDE.md) · [Roadmap](docs/ROADMAP.md) · [Backlog](docs/BACKLOG.md) |
 | Develop a change or report a concern | [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) |
-
+**Platform status** · Linux packages were checked on Ubuntu 24.04 x86-64. The earlier macOS arm64 build passed source installation tests. Native Mac archive validation is pending. There is no native Windows build. The WebKit companion is Linux-only.
 ## Take a tour
 
 ![The compact KOVAN sidebar in GNOME Terminal, with windows above a list of agents.](docs/compact.png)
