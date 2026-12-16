@@ -66,7 +66,7 @@ def check_comparison():
     require(len(set(names)) == len(names) == len(columns) == 6, "Expected six products")
     require(len(checks) == 10 and all(len(c) == 3 for c in checks), "Expected 20 checks")
     require(all(len(c) == 10 for c in columns), "Incomplete product data")
-    guide = DOCS / "comparison.md"
+    guide = DOCS / "comparison-archive.md"
     detail = matrix(guide, "Category", names)
     readme = matrix(ROOT / "README.md", "Workflow", names)
     for row, check in enumerate(checks):
@@ -83,6 +83,28 @@ def check_comparison():
         require(detail[-1][n] == readme[-1][n] == str(total), f"Total mismatch: {names[n-1]}")
     print("PASS 120 evidence cells and six totals across all three views")
 
+    record = json.loads(text(DOCS / "comparison-data.json"))
+    full = re.search(r'<script id="full" type="application/json">(.*?)</script>', source, re.S)
+    require(full, "Missing 20-check current view")
+    live = json.loads(full.group(1))
+    require(record["tools"] == live["names"] and len(live["names"]) == 6, "Product mismatch")
+    require(record["categories"] == [c[0] for c in checks], "Different check order")
+    require(len(live["evidence"]) == 6, "Missing current evidence column")
+    full_table = matrix(DOCS / "comparison.md", "Category", live["names"])
+    for n, name in enumerate(live["names"]):
+        col = live["evidence"][n]
+        require(len(col) == 10, f"Incomplete evidence for {name}")
+        for row, category in enumerate(record["categories"]):
+            value = record["matrix"][name][category]
+            require(value in ("—", "A", "B", "AB"), f"Bad coverage in {name}/{category}")
+            require(full_table[row][0] == category, f"Wrong category at {row}")
+            require(full_table[row][n+1] == value == col[row].replace("-", "—"),
+                    f"Full matrix mismatch at {name}/{category}")
+        total = sum(len(code.strip("-")) for code in col)
+        require(total == record["totals"][name] == int(full_table[-1][n+1]),
+                f"Full coverage total mismatch for {name}")
+    print("PASS 120 current checks across Markdown, JSON and offline explorer")
+
     current = re.search(r'<script id="desktop" type="application/json">(.*?)</script>', source, re.S)
     require(current, "Missing desktop evidence")
     desktop = json.loads(current.group(1))
@@ -97,6 +119,9 @@ def check_comparison():
         require(product not in scores, f"Repeated score for {product}")
         scores[product] = score
     for n, col in enumerate(desktop["evidence"], 1):
+        full_col = live["evidence"][n-1]
+        require(products == live["names"] and col == full_col[:-1] + ["A" if "A" in full_col[-1] else "-"],
+                f"Desktop must drop only the mobile check for {products[n-1]}")
         require(len(col) == 10 and col[-1] in ("-", "A"), "Desktop excludes mobile")
         for row, code in enumerate(col):
             require(code in ("-", "A", "B", "AB"), f"Invalid evidence: {code}")
@@ -104,11 +129,37 @@ def check_comparison():
             require(table[row][n] == code.replace("-", "—"), f"Desktop mismatch: {n}/{row}")
         total = sum(len(code.strip("-")) for code in col)
         product = products[n - 1]
-        require(table[-1][n] == str(total) and scores[product] == f"{total} / 19",
+        require(record["desktop_totals_19"][product] == total and table[-1][n] == str(total) and scores[product] == f"{total} / 19",
                 f"Desktop total mismatch for {product}")
     print("PASS 114 desktop checks and six totals across all three views")
+
+
+def check_tour():
+    page = text(DOCS / "index.html")
+    media = DOCS / "media"
+    for relative in ("media/kovan-tour.mp4", "media/cover.png"):
+        require(relative in page and (DOCS / relative).is_file(), f"Missing tour asset {relative}")
+    for name, signature in (("cover.png", b"\x89PNG"), ("sidebar.gif", b"GIF8")):
+        with (media / name).open("rb") as f:
+            require(f.read(4) == signature, f"Unexpected image header for {name}")
+    with (media / "kovan-tour.mp4").open("rb") as f:
+        require(f.read(8)[4:] == b"ftyp", "Unexpected video header")
+    cues = json.loads(re.search(r"const timedText=(.*?);\n", page).group(1))
+    require(len(cues) == 8 and cues[0][0] == 0 and cues[-1][1] == 31, "Check tour duration")
+    for idx, (start, end, en, tr) in enumerate(cues):
+        require(start < end and (not idx or cues[idx - 1][1] == start), "Non-contiguous cues")
+        for lang, caption in (("tr", tr), ("en", en)):
+            timing = f"00:00:{start:02}.000 --> 00:00:{end:02}.000"
+            track = text(media / f"kovan-{lang}.vtt")
+            require(f"{timing} line:13% align:center\n{caption}" in track, f"Caption drift {lang}/{idx}")
+    record = json.loads(text(DOCS / "comparison-data.json"))
+    for name, total in record["desktop_totals_19"].items():
+        require(f"<div>{name}</div><span><i></i></span><b>{total} / 19</b>" in page,
+                f"Tour score mismatch for {name}")
+    print("PASS video and image signatures, 16 captions and six tour scores")
 
 
 if __name__ == "__main__":
     check_links()
     check_comparison()
+    check_tour()

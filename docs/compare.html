@@ -72,6 +72,8 @@ small{color:var(--muted);display:block;font-weight:400}
 #remaining a{color:var(--gold)}
 [hidden]{display:none!important}
 @media(max-width:520px){#scope{gap:12px}#scope button{font-size:14px}#cards .card{min-width:0}.name,.gap{overflow-wrap:anywhere}}
+.track>div,.bar{transition:width .34s ease-out}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}
 </style>
 </head>
 <body><main>
@@ -80,7 +82,8 @@ small{color:var(--muted);display:block;font-weight:400}
 <p>Choose your priorities. Each documented feature earns one point across supported clients and optional configurations.</p>
 <nav id="scope" aria-label="Comparison scope">
 <button data-scope="desktop" aria-pressed="true">Desktop · 19 checks</button>
-<button data-scope="archive" aria-pressed="false">Archive · 20 checks</button>
+<button data-scope="full" aria-pressed="false">All platforms · 20</button>
+<button data-scope="archive" aria-pressed="false">Dec 14 archive</button>
 </nav>
 <p id="context"></p>
 <nav aria-label="Check presets">
@@ -100,19 +103,21 @@ small{color:var(--muted);display:block;font-weight:400}
 </details>
 <p id="summary" role="status"></p>
 <p>Yes = evidence found. A dash means this check was not established in the selected sources. Coverage is independent of quality or speed. cmux includes desktop and TUI features.</p>
-<noscript>Open competition.md for the desktop table or comparison.md for the archive.</noscript>
+<noscript>Open competition.md for the desktop table or comparison-archive.md for the archive.</noscript>
 <table aria-label="Selectable feature checks"><thead><tr id="head"><th scope="col">Check</th></tr></thead><tbody id="body"></tbody></table>
 <div class="foot"><span>Local file · no telemetry · selections reset on reload</span>
-<a href="competition.md">Desktop evidence</a><a href="competition.md#two-computer-trial">Two-computer trial</a><a href="comparison.md">Archive and scoring</a><a href="index.html">Try the KOVAN tour</a></div>
+<a href="competition.md">Desktop evidence</a><a href="competition.md#two-computer-trial">Two-computer trial</a><a href="comparison-archive.md">Archive and scoring</a><a href="index.html">Try the KOVAN tour</a></div>
 </main>
 <script id="rubric" type="application/json">{"names":["KOVAN 0.7","tmux","Herdr","Orca","cmux","T3 Code"],"checks":[["Terminal","Split an interactive terminal","Keep a persistent navigator visible while typing"],["Activity","Distinguish working from ready","Show that a person needs to answer or approve"],["Attention","Signal completion or a notification","Filter, acknowledge or focus outstanding items"],["Organization","Associate named work with a pane or agent","Organize work manually into groups or projects"],["Handoff","Explicitly pass a task between agents or their panes","Retain useful task context after the process exits"],["Review","Inspect local code changes","Review or create a pull request"],["Automation","Read structured status from a CLI or API","Wait for a named state with an explicit timeout"],["Remote","Attach to work on a remote host","Manage multiple connected machines together"],["Continuity","Return to retained work after disconnecting","Recover stored work after a server restart"],["Interfaces","Use a web UI or integrated browser companion","Interact with an agent through a mobile client"]],"evidence":[["AB","AB","AB","AB","AB","AB","AB","A","AB","A"],["A","-","-","AB","-","-","A","A","A","-"],["AB","AB","AB","AB","AB","-","AB","AB","AB","B"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","AB"],["AB","AB","AB","AB","B","A","AB","AB","AB","AB"],["AB","AB","AB","AB","AB","AB","A","AB","AB","AB"]]}</script>
+<script id="full" type="application/json">{"names":["KOVAN 0.9","tmux","Herdr","Orca","cmux","T3 Code"],"evidence":[["AB","AB","AB","AB","AB","AB","AB","AB","AB","A"],["AB","-","AB","AB","-","-","A","A","A","-"],["AB","AB","AB","AB","AB","-","AB","AB","AB","B"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","AB"],["AB","AB","AB","AB","AB","A","AB","AB","AB","AB"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","AB"]]}</script>
 <script id="desktop" type="application/json">{"names":["KOVAN 0.9","tmux","Herdr","Orca","cmux","T3 Code"],"evidence":[["AB","AB","AB","AB","AB","AB","AB","AB","AB","A"],["AB","-","AB","AB","-","-","A","A","A","-"],["AB","AB","AB","AB","AB","-","AB","AB","AB","-"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","A"],["AB","AB","AB","AB","AB","A","AB","AB","AB","A"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","A"]]}</script>
 <script>
 'use strict';
 const archive=JSON.parse(document.querySelector('#rubric').textContent);
 const desktop=JSON.parse(document.querySelector('#desktop').textContent);
 const {checks}=archive;
-const modes={archive,desktop};
+const full=JSON.parse(document.querySelector("#full").textContent);
+const modes={archive,desktop,full};
 let scope='desktop';
 const el=(tag,parent,text='')=>{
   const node=document.createElement(tag);
@@ -197,6 +202,7 @@ function setScope(key){
   tabs.forEach(t=>t.setAttribute('aria-pressed',String(t.dataset.scope===key)));
   document.querySelector('#context').textContent=scope==='desktop'?
     'KOVAN 0.9, Orca and T3 Code tie on documented desktop coverage. One clean macOS run reproduced 15 of 19 KOVAN checks. No head-to-head benchmark was run.':
+    scope==='full'?'15 December · All 20 checks include mobile. KOVAN has no first-party mobile client.':
     '14 December · Original scores and versions, including mobile interaction.';
   cards.forEach((c,i)=>{c.heading.textContent=names[i];c.title.textContent=names[i]});
   rows.forEach(r=>{
@@ -204,7 +210,7 @@ function setScope(key){
     r.cells.forEach((cell,n)=>{
       const yes=evidence[n][r.group].includes(r.code);
       cell.dataset.product=names[n];
-      const note=key==='desktop' && conditions[r.group+r.code]?.[n];
+      const note=key!=='archive' && conditions[r.group+r.code]?.[n];
       if(note)cell.dataset.note=note;
       else cell.removeAttribute('data-note');
       cell.textContent=yes?'Yes':'—';

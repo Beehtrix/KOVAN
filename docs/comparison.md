@@ -27,7 +27,7 @@ KOVAN is scored only from its own source and the `kovan --help` output of the 0.
 
 ## Evidence matrix
 
-**20 checks, including the mobile client.** The last row repeats the totals without it.
+**20 checks, including the mobile client.** The desktop totals below the table omit that check.
 
 | Category | KOVAN 0.9 | tmux | Herdr | Orca | cmux | T3 Code |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -43,7 +43,7 @@ KOVAN is scored only from its own source and the `kovan --help` output of the 0.
 | Interfaces | A | — | B | AB | AB | AB |
 | **Total / 20** | **19** | **9** | **17** | **20** | **19** | **20** |
 
-| **Desktop / 19** (without Interfaces B) | **19** | **9** | **16** | **19** | **18** | **19** |
+**Desktop totals out of 19** · KOVAN 19, tmux 9, Herdr 16, Orca 19, cmux 18 and T3 Code 19.
 
 The [desktop view](competition.md) is this matrix without Interfaces B, the mobile check, for every tool. Only Herdr, Orca, cmux and T3 Code lose a point there. The desktop view also lists the [conditions behind each KOVAN point](competition.md#evidence-matrix), such as Linux-only browsing and an authenticated GitHub CLI for pull requests.
 

@@ -4,7 +4,7 @@
 
 This guide takes you from a fresh checkout to a working agent desk in about ten minutes. You build KOVAN, try the offline demo, open your first agent pane and pass your first task to another pane.
 
-KOVAN 0.9.0-alpha.2 runs on Linux, where it has been exercised locally. macOS is awaiting verification. You need no agent account, model API key or hosted service for anything on this page.
+KOVAN 0.9.0-alpha.2 runs on Linux, where it has been exercised locally. The arm64 macOS team also verified the local build, a clean install and nine integration scripts. The optional browser requires Linux. You need no agent account, model API key or hosted service for anything on this page.
 
 | Step | Time | You end with |
 | --- | --- | --- |
@@ -13,6 +13,8 @@ KOVAN 0.9.0-alpha.2 runs on Linux, where it has been exercised locally. macOS is
 | [3. First agent pane](#3-open-your-first-agent-pane) | 2 min | A real agent in a managed session with a sidebar |
 | [4. First handoff](#4-make-your-first-handoff) | 2 min | A task proposed, accepted and recorded |
 | [5. The desk](#5-keep-everything-in-one-rail) | 1 min | One rail across all your sessions |
+
+Try the [31-second video](media/kovan-tour.mp4) or [three examples](examples.md) before building.
 
 ## Build a matching pair
 
@@ -35,7 +37,7 @@ KOVAN ships two executables that must stay together: the Rust client `kovan` and
 Run these in a regular terminal outside tmux:
 
 ```sh
-git clone https://github.com/umitkacar/KOVAN.git
+git clone --branch queue/007-desktop-tour https://github.com/umitkacar/KOVAN.git
 cd KOVAN
 cargo fetch --locked      # the only step that uses the network
 make                      # builds target/core/tmux, then target/release/kovan

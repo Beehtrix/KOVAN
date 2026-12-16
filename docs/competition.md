@@ -4,7 +4,7 @@
 
 **KOVAN 0.9, Orca and T3 Code tie at 19/19 for documented desktop features.** Each score combines supported first-party clients and opt-in features. Availability depends on the host and setup. A separate [agent launch check](#can-i-start-an-agent-with-a-task) shows a first-run gap in KOVAN. No matched benchmark establishes a speed or reliability lead.
 
-The [14 December record](comparison.md#evidence-matrix) preserves the original 20 checks. The desktop view omits **Interfaces B** for all six tools. Every retained check has weight one. We also refreshed the evidence, so simply subtracting mobile from the older totals gives different results. The scores measure breadth. Two tools with the same score can provide very different experiences.
+The [14 December record](comparison-archive.md#evidence-matrix) preserves the original 20 checks. The desktop view omits **Interfaces B** for all six tools. Every retained check has weight one. We also refreshed the evidence, so simply subtracting mobile from the older totals gives different results. The scores measure breadth. Two tools with the same score can provide very different experiences.
 
 ## Evidence matrix
 
