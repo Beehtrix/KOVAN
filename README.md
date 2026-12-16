@@ -1,35 +1,47 @@
 <p align="center">
-  <img src="docs/kovan.svg" width="100%" alt="KOVAN — one terminal for your coding agents. Built on tmux and Herdr’s detection rules.">
+  <img src="docs/kovan.svg" width="100%" alt="KOVAN · One terminal for your coding agents">
 </p>
 
 <p align="center">
-  <strong>Spot the question. Jump to the pane. Review the change.</strong><br>
-  An open-source terminal workspace built on tmux and Rust.
+  <strong>Find the question. Switch panes. Check the result.</strong><br>
+  A local, open-source workspace for coding agents built with Rust and tmux.
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="docs/MASTER-GUIDE.md">Master guide</a> ·
-  <a href="docs/ROADMAP.md">Roadmap</a> ·
-  <a href="#compare-workspaces">Compare</a> ·
-  <a href="#documentation">Docs</a> ·
-  <a href="#take-a-tour">Demo</a> ·
-  <a href="#the-workspace">Workspace</a> ·
-  <a href="#hand-work-to-another-pane">Handoffs</a> ·
-  <a href="#keyboard-guide">Keys</a> ·
-  <a href="#how-it-works">Architecture</a> ·
-  <a href="#sources-and-credits">Sources &amp; credits</a>
+  <a href="docs/media/kovan-tour.mp4"><strong>▶ Watch the 31-second tour</strong></a> &nbsp;·&nbsp;
+  <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
+  <a href="docs/examples.md">Examples</a> &nbsp;·&nbsp;
+  <a href="#compare-workspaces">Compare</a> &nbsp;·&nbsp;
+  <a href="#documentation">Documentation</a>
 </p>
 
----
+[![Animated terminal demo showing a blocked design pane, /api search, focus and a completed test example](docs/media/sidebar.gif)](docs/media/kovan-tour.mp4)
 
-You have three agents in different windows. One needs approval, one is running tests and one just finished. **KOVAN** puts all three in a single sidebar, keeps unfinished decisions visible and takes you back to the right pane.
+<p align="center">
+  <a href="docs/media/cover.png">Still frame</a> ·
+  <a href="docs/examples.md">Transcript</a> ·
+  <a href="docs/media/kovan-en.vtt">English captions</a> ·
+  <a href="docs/media/kovan-tr.vtt">Türkçe altyazı</a>
+</p>
 
-**[tmux](https://github.com/tmux/tmux)** manages sessions and panes. KOVAN’s Rust engine adapts **[Herdr](https://github.com/herdrdev/herdr)** code to detect agent activity. Use your existing tmux server or start a separate workspace. The core runs locally without a model API, a Herdr server or a hosted KOVAN account.
+One agent needs a design decision. Another is running tests. A third has finished writing release notes. **KOVAN** keeps their terminals in view and shows where to look next. The recording uses KOVAN’s offline examples and a task board graphic based on their output.
 
-![KOVAN Home in GNOME Terminal. Two local workspaces, three example agents and a shell are visible together.](docs/home.png)
+| Your next move | Try it |
+| --- | --- |
+| **Find a waiting pane** | Press **Tab** in the demo, then **n** to filter to items that need you. |
+| **Switch to the tests** | Press **Esc**, type **/api** and press **Enter** once. |
+| **Check whether work started** | Open [Flow](docs/flow.md) and follow the receipt, start and result as separate events. |
 
-*Home works with ordinary shells. This capture uses two isolated test sessions and sample agent states.*
+[tmux](https://github.com/tmux/tmux) manages sessions and panes. KOVAN adapts [Herdr](https://github.com/herdrdev/herdr) detection rules. No hosted account, model subscription or Herdr server is needed to try the demo.
+
+<details>
+<summary>See the workspace, supported agents and command groups</summary>
+
+![Home in GNOME Terminal with local workspaces and example agent states](docs/home.png)
+
+![KOVAN capabilities, agent detection and command groups](docs/img/kovan-at-a-glance.png)
+
+</details>
 
 ## Quick start
 
@@ -40,7 +52,7 @@ Use this candidate's checkout for the commands below. Check the installed versio
 Use a regular terminal outside tmux. You need **Rust 1.89+**, Cargo, Git, make, a C compiler, pkg-config, bison, and the libevent and ncurses development files. KOVAN builds its own tmux 3.8a client from the source snapshot in this repository.
 
 ```sh
-git clone --branch queue/005-desktop-flow https://github.com/umitkacar/KOVAN.git
+git clone https://github.com/umitkacar/KOVAN.git
 cd KOVAN
 cargo fetch --locked
 make
@@ -48,7 +60,7 @@ export PATH="$PWD/target/release:$PATH"
 kovan demo
 ```
 
-The initial Cargo fetch prepares the Rust dependencies. You can skip it on a machine with a populated Cargo cache. Both the Make build and the demo run offline. Keep `target/core/tmux` next to the release directory when moving the build. To explore without compiling, download the [standalone HTML walkthrough](docs/index.html) and open it in a browser. [See a preview](docs/preview.png).
+The initial Cargo fetch prepares the Rust dependencies. You can skip it on a machine with a populated Cargo cache. Both the Make build and the demo run offline. Keep `target/core/tmux` next to the release directory when moving the build. For the browser tour, open [docs/index.html](docs/index.html) from this checkout with its adjacent media folder. Try the sidebar, play the film or step through an animated task handoff. The GitHub file viewer displays HTML source. [Export the whole tour as a single offline file](docs/examples.md#take-the-tour-offline) with `python3 scripts/build-tour.py`. [See a preview](docs/preview.png).
 
 | Where you are | Run | What happens |
 | --- | --- | --- |
@@ -62,11 +74,21 @@ The initial Cargo fetch prepares the Rust dependencies. You can skip it on a mac
 | Organizing work | `kovan board` | Open the four-column task board |
 | Reading a change | `kovan review` | Review unstaged changes to tracked files |
 | Comparing live endpoints | `kovan machines machines.toml` | See a fresh list with machine-qualified targets |
-| Keeping the machine list visible | `kovan desk --machines machines.toml` | Choose an endpoint and type into its real terminal |
+| Monitoring multiple servers | `kovan desk --machines machines.toml` | See every configured machine. Enable typing per host with `input = true` |
 | Inspecting the optional local roster | `kovan roster` | Get a read-only view when mesh-list is installed |
 | Previewing a site | `kovan browse` | Open an optional WebKit companion on Linux |
 
 For a persistent user installation, run `make install` after the initial Cargo fetch and add `$HOME/.local/bin` to PATH. See [installation and upgrades](docs/machines.md#install) for custom prefixes. An existing different installation will not be overwritten.
+
+## Try three workflows
+
+After building from source, run this example in the repository root with Bash and jq installed.
+
+```sh
+bash examples/first-tour.sh
+```
+
+It discovers the pane IDs on a private demo server, waits for a blocked pane, proposes a review and checks the acceptance receipt. The original task stays in place. No prompt is sent. [Follow the walkthrough](docs/examples.md) or explore [the animated lifecycle](docs/index.html#journey) in a browser.
 
 ## Compare workspaces
 
@@ -83,11 +105,20 @@ For a persistent user installation, run `make install` after the initial Cargo f
 
 [Current evidence and measurements](docs/competition.md) · [Choose your own checks](docs/compare.html) · [Network test](docs/network-test.md)
 
-The desktop view excludes mobile interaction for every project. The original 20-check view remains available below. In a Linux trial on two computers with three identically numbered panes, **5 of 5** test markers reached only the intended pane. A remote application endpoint was temporarily unavailable while SSH stayed connected.
+The desktop view excludes mobile interaction for every project. The full comparison adds mobile support as a twentieth check. The historical snapshot remains separate. In a Linux trial on two computers with three identically numbered panes, **5 of 5** test markers reached only the intended pane. A remote application endpoint was temporarily unavailable while SSH stayed connected.
 
 The browser requires Linux and WebKitGTK. Pull request inspection requires an authenticated GitHub CLI. [First-run and launch evidence](docs/competition.md) is listed separately.
 
+<details>
+<summary>Open the illustrated comparison and the full scorecard</summary>
+
 ![Desktop comparison showing the six first-party workspaces and interactive check filters](docs/desktop-comparison.png)
+
+On the 20-check scale, which adds a mobile client, the same evidence gives KOVAN 19, tmux 9, Herdr 17, Orca 20, cmux 19 and T3 Code 20 ([20-check comparison](docs/comparison.md)).
+
+![Scorecard of the ten categories for KOVAN 0.9, tmux, Herdr, Orca, cmux and T3 Code, with totals of 20 and desktop totals of 19: KOVAN 19 and 19, tmux 9 and 9, Herdr 17 and 16, Orca 20 and 19, cmux 19 and 18, T3 Code 20 and 19.](docs/img/comparison-scorecard.png)
+
+</details>
 
 <details>
 <summary>Historical 20-check comparison · 14 December 2026</summary>
@@ -108,7 +139,7 @@ The browser requires Linux and WebKitGTK. Pull request inspection requires an au
 
 **How to read it** · 14 December 2026 · Two checks per row. **2** means we found evidence for both, **1** for one, **—** for neither in the cited material. Coverage counts documented capabilities, including opt-in features. It does not rank speed or quality. KOVAN refers to the 0.7 baseline. This snapshot predates the two-computer trial. Other columns use pinned documentation and source, plus the current Herdr product page. The cmux column combines desktop and TUI features. Comparisons are separate from [source credits](#sources-and-credits).
 
-[Read the 20 checks and evidence](docs/comparison.md) · [Interactive comparison](docs/compare.html) · [Run the test guide](docs/testing.md)
+[Read the archived evidence](docs/comparison-archive.md) · [Interactive comparison](docs/compare.html) · [Run the test guide](docs/testing.md)
 
 </details>
 
@@ -116,15 +147,19 @@ The browser requires Linux and WebKitGTK. Pull request inspection requires an au
 
 | I want to… | Start here |
 | --- | --- |
-| Understand product decisions | [Master guide](docs/MASTER-GUIDE.md) · [Roadmap](docs/ROADMAP.md) · [Backlog](docs/BACKLOG.md) |
+| Watch the tour or run a handoff | [Demo video](docs/media/kovan-tour.mp4) · [Examples](docs/examples.md) |
+| Build KOVAN and run a first session | [Getting started](docs/getting-started.md) |
+| Use the rail, the read-only desk and groups | [The desk](docs/desk.md) |
+| Look up a key on any screen | [Keyboard reference](docs/keyboard.md) |
+| Coordinate different agents and review a handoff | [Workflows](docs/workflows.md) |
 | Route work to eligible panes and follow results | [Flow](docs/flow.md) |
 | Connect multiple servers and propose work across them | [Machine desk](docs/machines.md) |
-| Set up a terminal, navigate or recover focus | [First session](docs/getting-started.md) |
-| Coordinate different agents and review a handoff | [Operator guide](docs/workflows.md) |
-| Script a status check or export reports | [CLI and JSON reference](docs/cli.md) |
+| Script a status check or export reports | [CLI reference](docs/cli.md) · [JSON interfaces](docs/json-api.md) |
 | Understand detection, storage and trust boundaries | [Architecture and data](docs/architecture.md) |
 | Diagnose a missing pane or a failed connection | [Troubleshooting](docs/troubleshooting.md) |
-| Reproduce the checks and give usability feedback | [Validation guide](docs/testing.md) |
+| Compare KOVAN with other workspaces | [20-check comparison](docs/comparison.md) · [Desktop view and measurements](docs/competition.md) |
+| Reproduce the checks and give usability feedback | [Validation guide](docs/testing.md) · [Two-computer network test](docs/network-test.md) |
+| Understand product decisions | [Master guide](docs/MASTER-GUIDE.md) · [Roadmap](docs/ROADMAP.md) · [Backlog](docs/BACKLOG.md) |
 | Develop a change or report a concern | [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) |
 
 ## Take a tour
@@ -145,7 +180,10 @@ The examples use their own `kovan-demo` socket and `demo` session. Reserve that 
 
 ### One window, two surfaces
 
-Use `kovan` to pick a terminal. The team list stays on the left. A single-server desk opens read-only by default. If no normal client supplies a size, KOVAN shows a monitor without attaching. The source process and pane IDs stay intact. On a personal server, choose `desk --interactive` for typing. The managed activity configuration disables that option on the configured socket.
+> [!IMPORTANT]
+> **Shared tmux server?** Use `kovan desk` to monitor without attaching a client. Older builds affected by [#17](https://github.com/umitkacar/KOVAN/issues/17) need `kovan -S /absolute/socket desk --groups teams.toml --monitor` with your own paths.
+
+Run `kovan desk` to check who needs you without changing focus or window size. On your own server, `kovan desk --interactive` keeps the team list on the left and a live terminal on the right. Each `[[machine]]` entry defaults to monitoring. Set `input = true` only for a personal endpoint where you intend to type. Managed endpoints always refuse interactive joins.
 
 - **F9** moves focus to the rail. Type **/** to search and **Enter** to switch. **F10** returns to the terminal.
 - **Ctrl-b d** detaches the right client. Press **q** in the rail to close the view. Use **Ctrl-b** with your own binding if you changed the prefix.
@@ -165,7 +203,7 @@ Run `kovan` outside tmux for **Home**. It reads the local `default` and `kovan` 
 | **/** · **n** | Search or toggle Needs You |
 | **Enter** · click a pane | Open the selected terminal for typing |
 | **p** · **Esc** | Preview without typing, then return to the list |
-| **o** or **Open terminal** | Attach to the selected terminal so you can type |
+| **o** or **Open terminal** | Open the selected terminal according to the desk’s input policy |
 | **w** · **d** | Start a local shell or try the offline demo |
 | **s** | Enter an SSH destination. Enter connects, Esc cancels |
 | **?** · **q** | Show help or exit |
@@ -185,9 +223,9 @@ Remove these overrides when switching tools with `tmux set-option -pu @kovan-nam
 
 ### Open a terminal for typing
 
-Click a pane or press **Enter** to attach to the real tmux session. From Home, **Ctrl-b d** detaches and returns to the picker. Selecting a window in a shared session can change what other attached clients see. If the pane is in copy mode, exit copy mode in the original window first.
+Home opens a monitor for shared servers at any width. The `kovan` and `kovan-demo` servers open directly for typing unless an activity feed manages their socket. Use **Ctrl-b d** to detach from a direct connection or **q** to leave the monitor.
 
-Press **p** to inspect a pane without attaching. The preview is read-only. **Open terminal**, **Enter** or **o** switches to the interactive terminal, while **Esc** goes back. Ordinary text typed into a preview is never forwarded.
+Press **p** to inspect a pane without attaching. The preview is read-only. **Open terminal**, **Enter** or **o** opens the selected workspace. **Esc** goes back. Use `desk --interactive` for an unmanaged personal server when you want to type. Ordinary text typed into a preview is never forwarded.
 
 ### Text size
 
@@ -238,6 +276,8 @@ Automatic placement sends working panes to **Doing**, blocked or down panes to *
 
 ### Hand work to another pane
 
+![Handoff lifecycle: kovan handoff creates a pending record, kovan accept saves the intent as assigning and then accepted once tmux applies the title, kovan cancel withdraws it, and kovan restore copies a recorded task into an empty pane as a new restored record.](docs/img/handoff-lifecycle.png)
+
 See who needs input, wait for one pane or leave an explicit review request. All commands work without a model API. Use two live pane IDs from the same session and replace `%2` and `%5` below.
 
 ```sh
@@ -256,7 +296,7 @@ kovan accept ID
 kovan history --json
 ```
 
-- **Inbox** orders blocked panes, retained exits, open requests and completions. It omits handoff notes and raw screen text. Use `-t SESSION` for one session or `inbox --all` for one server. Incomplete scans return nonzero.
+- **Inbox** orders blocked panes, retained exits, open requests and completions. It omits handoff notes and raw screen text. Use `-t SESSION` for one session or `inbox --all` for one server. Add `--stale` to list only handoffs pending four hours or more. Incomplete scans return nonzero.
 - **Wait** accepts one or more of `working,idle,blocked,done,down,unknown`. It exits with 0 on a match, 124 on timeout (default 30 seconds) and 1 on errors, including a missing pane. Only a retained exit counts as `down`.
 - **Handoff** supports `discover`, `build` (default), `verify` and `decide`. The stages are labels. An operator can pass a task between different tools without granting execution rights. Use `kovan cancel ID` to close a request, including an old one after server shutdown. Cancellation never clears a pane.
 - **Recovery** uses `kovan restore ID %7` to copy the title to an empty pane and record the parent ID. Inspect the note in history. Agent conversations, processes and shell state are never restored. Each restore creates a separate record. If an interrupted update shows `assigning`, inspect the destination and retry `kovan accept ID` on that record to reconcile it.
@@ -328,6 +368,8 @@ The first command prints the planned command without connecting. The second uses
 | **q** | Close the sidebar |
 
 ## How it works
+
+![In interactive mode the rail and a tmux client share one window. The detector reads pane state and the journal records handoffs locally.](docs/img/architecture.png)
 
 | Layer | Responsibility | Implementation |
 | --- | --- | --- |

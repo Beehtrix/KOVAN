@@ -34,13 +34,76 @@ section.content{border-top:1px solid var(--line);padding:84px 0}.cap{color:#7954
 @media(max-width:650px){header{height:66px}.brand{font-size:19px;gap:6px}.brand svg{width:29px}.nav>a[href="#demo"]{display:none}.nav{gap:12px;font-size:12px}.nav .btn{padding:6px 9px;font-size:11px;gap:4px}.brand{font-size:16px}.nav>a[href="#controls"]{font-size:0}.nav>a[href="#controls"]:before{content:"Keys";font-size:12px}.hero{padding:40px 0}.kicker{font-size:9px}.hero h1{font-size:clamp(37px,9.8vw,59px)}.lead{font-size:16px;padding:0 8px}.actions{margin:23px 0 35px}.actions .btn{font-size:13px;padding:12px 15px;gap:6px}.terminal{display:block}.appname,.shortcuts,.termfoot span:last-child,.dots{display:none}.titlebar{height:35px;padding:0 13px;font-size:10px}.live{font-size:10px}.rail{padding:10px 0;border:0;border-bottom:1px solid #3b414a}.menu{margin:0 8px 5px}.row{padding:5px 13px}.right{padding:16px 18px;min-height:285px}.path{font-size:11px;padding-bottom:13px}.dialog{font-size:12px;margin-top:15px}.response,.ask{margin-top:13px}.ask{padding:11px}.ask p{font-size:12px}.demo-foot{font-size:12px;gap:6px;flex-wrap:wrap}.columns{grid-template-columns:1fr;gap:26px;margin-top:30px}.feature h3{margin-top:2px}.site-end{flex-wrap:wrap}.site-end div{gap:15px}.ornament svg{display:none}.termfoot{gap:10px}pre{font-size:12px}.product{border-radius:11px}h2{font-size:39px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn{transition:none}}
 @media(max-width:760px){.nav>a[href="#controls"]{display:none}}
+/* The film, clickable task timeline and feature matrix share the tour palette. */
+#film{color:#f6f4ef;background:#0e141c;border-top:4px solid #ffce55}
+.showcase{display:grid;grid-template-columns:minmax(230px,1fr) minmax(0,2.2fr);gap:5%;align-items:center;padding:82px 0}
+#film .cap{color:var(--honey)}
+#film h2{font-size:clamp(38px,4.6vw,63px);margin:20px 0}
+#film em{font-style:normal;color:var(--honey)}
+.watchcopy p,.filmnav,#video-warning{color:#bcc6cf}
+video{display:block;aspect-ratio:16/9;width:100%;border:1px solid #435061;border-radius:14px;background:#0b1118;box-shadow:0 14px 50px #0005}
+video::cue{background:#0e141cf5;color:#fff;font-size:90%}
+.chapters{margin-top:22px}
+.chapters button{display:block;text-align:left;width:100%;padding:9px 0;border-top:1px solid #303945;font-size:15px}
+.chapters button[aria-current=true],.chapters button:hover{color:#ffce55}
+.chapters time{font:13px var(--mono);color:#899eae;margin-right:15px}
+.filmnav,.storynav{display:flex;align-items:center;flex-wrap:wrap;gap:10px;justify-content:space-between}
+.filmnav{font:13px var(--mono);margin:17px 0 0}
+.filmnav a{color:#ffda7e}
+#journey .desc{max-width:710px}
+.story{margin:34px 0 0;background:#fffdf7;border:1px solid #dad6c7;box-shadow:0 12px 25px #29241506;border-radius:18px;padding:clamp(16px,4vw,44px)}
+.steps{display:grid;grid-template-columns:repeat(6,1fr);gap:5px}
+.steps button{background:#f1eee2;font-size:14px;font-weight:650;border-radius:7px;padding:13px 0;transition:background .24s ease}
+.steps button:hover{background:#fdeab6}
+.steps button.past{background:#d8f2e6;color:#184938}
+.steps button[aria-pressed=true]{background:var(--honey);color:#171b1d}
+.storybody{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:6%;align-items:center;margin:36px 0 26px;min-height:182px}
+.storybody h3,.rationale h3{font-size:28px;line-height:1.2;letter-spacing:-.045em;margin:12px 0}
+.storybody p,.rationale p{color:var(--muted);max-width:52ch}
+.receipt{background:#141c25;color:#9cadbd;font:14px/1.5 var(--mono);min-height:158px;padding:24px;border-radius:13px}
+.receipt code{font:15px/1.55 var(--mono);display:block;color:#ffda7e;overflow-wrap:anywhere;margin:12px 0}
+.receipt p{color:#92e7c2;margin:0}
+.storynav{justify-content:flex-start;font-weight:650;font-size:15px}
+.storynav button{padding:10px 17px;border-radius:9px;background:var(--ink);color:white}
+.storynav button:disabled{opacity:.4;cursor:default}
+.storynav a{margin-left:auto}
+.storynav a:hover,.filmnav a:hover,.explainer:hover{text-decoration:underline}
+.rubric-grid{display:grid;grid-template-columns:1.2fr 1fr;gap:8%;margin-top:35px;align-items:center}
+.chart{display:grid;gap:15px;background:#151c25;border-radius:18px;padding:clamp(20px,3.5vw,40px)}
+.meter{display:grid;grid-template-columns:91px minmax(0,1fr) 68px;gap:16px;align-items:center;font-size:15px;font-weight:650;color:#ecf1f4}
+.meter span{display:block;background:#364152;height:9px;border-radius:6px;overflow:hidden}
+.meter i{display:block;background:#97dabb;transform-origin:left;height:100%;width:var(--score);border-radius:6px}
+.meter:first-child i{background:#ffcd55}
+.meter b{white-space:nowrap;text-align:right;font:14px var(--mono)}
+.explainer{display:block;font-size:14px;font-weight:600;margin-top:15px}
+@keyframes slideup{from{opacity:.4;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}
+@keyframes grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@media(prefers-reduced-motion:no-preference){
+.storybody.animate{animation:slideup .28s ease-out}
+.chart.play i{animation:grow .72s cubic-bezier(.17,.67,.35,1) backwards;animation-delay:var(--delay)}
+}
+@media(max-width:850px){
+.showcase,.storybody,.rubric-grid{grid-template-columns:1fr;gap:22px}
+.showcase{padding:49px 0}
+#film h2 br{display:none}
+#film h2 em:before{content:" "}
+.steps{grid-template-columns:repeat(3,1fr)}
+.chapters{display:grid;grid-template-columns:repeat(2,1fr);column-gap:16px}
+.chapters button{font-size:14px}
+.chapters time{margin-right:7px}
+.nav a[href="#controls"]{display:none}
+}
+@media(max-width:540px){.storynav a{width:100%;margin-top:8px}.steps button{font-size:12px}.nav a[href="#install"]{display:none}.meter{grid-template-columns:74px minmax(0,1fr) 59px;gap:9px}.receipt{padding:17px}.chapters{grid-template-columns:1fr}.actions{flex-wrap:wrap}.nav a[href="#film"]{display:inline}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:385px){.nav a[href="#journey"]{display:none}.nav{gap:8px}.brand{gap:4px}.brand svg{width:24px}.meter{gap:4px}.nav a[href="#film"]{font-size:12px}}
+.rationale p{margin:12px 0 20px}
 </style>
 </head>
 <body>
 <header class="container">
 <a class="brand" href="#top"><svg viewBox="0 0 44 48" aria-hidden="true"><path fill="#171b1d" d="M22 0 43 12v24L22 48 1 36V12z"/><path fill="#ffd15c" d="M11 13h6v9l9-9h8L23 24l11 11h-8l-9-9v9h-6z"/></svg>KOVAN</a>
 <nav class="nav" aria-label="Primary">
-<a href="#demo">Try the demo</a><a href="#controls">Shortcuts</a><a href="compare.html">Compare</a><a href="#install">Install</a>
+<a href="#film">Watch</a><a href="#journey">Flow</a><a href="#controls">Shortcuts</a><a href="compare.html">Compare</a><a href="#install">Install</a>
 <a class="btn" href="https://github.com/umitkacar/KOVAN">GitHub <span aria-hidden="true">↗</span></a>
 </nav></header>
 <main id="top">
@@ -56,7 +119,7 @@ section.content{border-top:1px solid var(--line);padding:84px 0}.cap{color:#7954
 <div class="container"><div class="kicker"><i></i>Open source &nbsp; / &nbsp; tmux + Rust</div>
 <h1>Know when your agents<br>need <em>your attention.</em></h1>
 <p class="lead">KOVAN brings your coding agents into one tmux sidebar. Find a waiting pane and jump straight to the question.</p>
-<div class="actions"><a class="btn primary" href="#install">Get KOVAN <span>↓</span></a><a class="btn" id="try" href="#demo">Try the sidebar <span>↘</span></a></div>
+<div class="actions"><a class="btn primary" href="#install">Get KOVAN <span>↓</span></a><a class="btn" id="try" href="#demo">Try the sidebar <span>↘</span></a><a class="btn" href="#film">▶ Watch 31s</a></div>
 <div class="product" id="demo" tabindex="0" aria-label="Interactive illustration with example data">
 <div class="titlebar"><div class="dots"><b></b><b></b><b></b></div><div>kovan &nbsp; / &nbsp; studio</div><div class="live">Interactive demo</div></div>
 <div class="terminal">
@@ -72,15 +135,74 @@ section.content{border-top:1px solid var(--line);padding:84px 0}.cap{color:#7954
 </div>
 <div class="demo-foot">Sample panes. Click or press <kbd>a</kbd> inside the demo. <button id="reset">Reset</button></div>
 </div></section>
+<section id="film" aria-labelledby="film-title">
+<div class="container showcase">
+  <div class="watchcopy">
+    <div class="cap">IN THE TERMINAL &nbsp; / &nbsp; 00:31</div>
+    <h2 id="film-title">Follow the<br><em>active pane.</em></h2>
+    <p>Watch the built-in demo switch from a design question to a test result. Choose a scene to start there.</p>
+    <div class="chapters" aria-label="Video chapters">
+      <button data-at="3"><time>00:03</time> Find a decision</button>
+      <button data-at="10"><time>00:10</time> Search with /api</button>
+      <button data-at="18"><time>00:18</time> Read the result</button>
+      <button data-at="22"><time>00:22</time> Open the board</button>
+    </div>
+  </div>
+  <div class="player">
+    <video id="tour" controls playsinline preload="metadata" poster="media/cover.png" aria-label="KOVAN desktop tour with sample data">
+      <source src="media/kovan-tour.mp4" type="video/mp4">
+      <a href="media/kovan-tour.mp4">Download the film</a>
+    </video>
+    <div class="filmnav"><span>Silent · Sample session</span><span><a href="media/kovan-tour.mp4" download>MP4 ↓</a> &nbsp; <a href="examples.md">Transcript ↗</a></span></div>
+    <p id="video-warning" role="status" hidden>Open the MP4 directly or read the transcript below.</p>
+  </div>
+</div>
+</section>
+<section id="journey" class="container content">
+  <div class="cap">FLOW &nbsp; / &nbsp; INTERACTIVE EXAMPLE</div>
+  <h2>Did the work start?</h2>
+  <p class="desc">An inbox entry proves arrival. Follow a sample review request to see which event proves each step.</p>
+  <div class="story">
+    <div class="steps" role="group" aria-label="Task stages">
+      <button aria-pressed="true">Recorded</button><button aria-pressed="false">Seen</button><button aria-pressed="false">Accepted</button><button aria-pressed="false">Started</button><button aria-pressed="false">Result</button><button aria-pressed="false">Verified</button>
+    </div>
+    <div class="storybody">
+      <div aria-live="polite"><div class="cap" id="actor">01 / COORDINATOR</div><h3 id="stage">A request arrives.</h3><p id="meaning">A worker has been selected and a request has been recorded.</p></div>
+      <div class="receipt"><div>docs1 &nbsp; / &nbsp; attempt 1</div><code id="receipt">recorded</code><p id="proof"></p></div>
+    </div>
+    <div class="storynav"><button id="backstep" aria-label="Previous step">←</button><button id="nextstep">Next step →</button><a href="flow.md">Read the Flow guide ↗</a></div>
+  </div>
+</section>
+<section id="evidence" class="container content">
+  <div class="cap">THE RUBRIC &nbsp; / &nbsp; DOCUMENTED DESKTOP FEATURES</div>
+  <h2>Compare the work you do.</h2>
+  <div class="rubric-grid">
+    <div class="chart" aria-label="Documented desktop checks out of 19">
+      <div class="meter" style="--score:100.000%;--delay:0ms"><div>KOVAN 0.9</div><span><i></i></span><b>19 / 19</b></div>
+      <div class="meter" style="--score:47.368%;--delay:70ms"><div>tmux</div><span><i></i></span><b>9 / 19</b></div>
+      <div class="meter" style="--score:84.211%;--delay:140ms"><div>Herdr</div><span><i></i></span><b>16 / 19</b></div>
+      <div class="meter" style="--score:100.000%;--delay:210ms"><div>Orca</div><span><i></i></span><b>19 / 19</b></div>
+      <div class="meter" style="--score:94.737%;--delay:280ms"><div>cmux</div><span><i></i></span><b>18 / 19</b></div>
+      <div class="meter" style="--score:100.000%;--delay:350ms"><div>T3 Code</div><span><i></i></span><b>19 / 19</b></div>
+    </div>
+    <div class="rationale">
+      <h3>What does 19 mean?</h3>
+      <p>Each check counts once. KOVAN, Orca and T3 Code tie on documented coverage across configurations. The comparison leaves mobile out for all six projects.</p>
+      <p>KOVAN’s browser needs Linux with WebKitGTK. Pull request review requires a configured GitHub CLI. The tour uses example agent output.</p>
+      <a class="btn primary" href="compare.html">Build your comparison <span>↗</span></a>
+      <a class="explainer" href="competition.md">Evidence and limitations ↗</a>
+    </div>
+  </div>
+</section>
 <section id="controls" class="container content"><div class="cap">A shorter path to the right pane</div>
 <h2>Stay in your terminal.</h2>
 <div class="columns">
 <div class="feature"><div class="keys"><kbd>n</kbd><kbd>a</kbd></div><h3>See who needs you</h3><p>Filter to prompts, stopped panes and unread results. Step through them without typing into another agent’s shell.</p></div>
-<div class="feature"><div class="keys"><kbd>/</kbd><kbd>Enter</kbd></div><h3>Search across windows</h3><p>Find a pane by name, agent, state or window. Press Enter to apply your filter, then Enter again to focus.</p></div>
+<div class="feature"><div class="keys"><kbd>/</kbd><kbd>Enter</kbd></div><h3>Search across windows</h3><p>Find a pane by name, agent, state or window. Press Enter once to focus the selected match.</p></div>
 <div class="feature"><div class="keys"><kbd>Ctrl</kbd><kbd>b</kbd><kbd>d</kbd></div><h3>Leave the work running</h3><p>Detach with the standard tmux shortcut. Run <code>kovan start</code> again from your shell to return to the same session.</p></div>
 </div></section>
 <section class="container content install" id="install">
-<div><div class="cap">Get started · v0.9 alpha</div><h2>Run the<br>local demo.</h2><p class="desc">Use Rust 1.89+ and the native build tools listed in the README. tmux 3.8a builds locally. The demo runs three interactive examples on a separate socket. No API keys required. Tested on Linux.</p><a class="more" href="https://github.com/umitkacar/KOVAN#build-both-components">Build the included tmux core ↗</a></div>
+<div><div class="cap">Get started · v0.9 alpha</div><h2>Run the<br>local demo.</h2><p class="desc">Use Rust 1.89+ and the native build tools listed in the README. tmux 3.8a builds locally. The demo runs three interactive examples on a separate socket. No API keys required. Tested on Linux.</p><a class="more" href="../README.md#build-both-components">Build the included tmux core ↗</a></div>
 <div class="code"><div class="code-head">SHELL <button id="copy" aria-live="polite">Copy commands</button></div>
 <pre id="commands">git clone https://github.com/umitkacar/KOVAN.git
 cd KOVAN
@@ -143,4 +265,61 @@ $("copy").onclick=async()=>{
  setTimeout(()=>$("copy").textContent="Copy commands",3000);
 };
 paint();
+// The browser demo is entirely local. Commands are examples, never executed.
+const stages=[
+ ['Coordinator','A request arrives.','The coordinator recorded the request for an eligible reader. The reader may not have seen it yet.','submit docs1 author review "Check the install guide"','recorded · waiting for the reader'],
+ ['Reader','The reader saw it.','A receipt identifies the intended reader. Listing the inbox alone does not send this receipt.','seen docs1 reader 1','seen · no commitment yet'],
+ ['Reader','Someone owns the review.','The reader has accepted responsibility. If the worker stops here, there is still no start event.','accept docs1 reader 1','accepted · no start event'],
+ ['Reader','Work has started.','The worker reports entry into the task. A manual start is a statement by the caller. A busy terminal alone cannot make it.','started docs1 reader 1','running · heartbeat expected'],
+ ['Reader','The result is in.','A summary and a reference to the evidence return to the origin. The reviewer can now inspect the file.','result docs1 reader 1 ok "Install works" checks/install.log','result · review pending'],
+ ['Reviewer','The review is recorded.','A distinct reviewer label records verification of the result. The labels belong to one trusted account.','verify docs1 reviewer 1','verified · recorded in the journal']
+];
+const stepButtons=Array.from(document.querySelectorAll('.steps button'));
+let stepIndex=0;
+function showStep(n){
+ stepIndex=n;
+ const [actor,stage,meaning,command,proof]=stages[n];
+ stepButtons.forEach((b,i)=>{b.setAttribute('aria-pressed',String(i===n));b.classList.toggle('past',i<n)});
+ $('actor').textContent='0'+(n+1)+' / '+actor.toUpperCase();
+ $('stage').textContent=stage;
+ $('meaning').textContent=meaning;
+ $('receipt').textContent='$ kovan -L kovan flow studio '+command;
+ $('proof').textContent=proof;
+ $('backstep').disabled=n===0;
+ $('nextstep').textContent=n===5?'Start over ↺':'Next step →';
+ const panel=document.querySelector('.storybody');
+ panel.classList.remove('animate');
+ void panel.offsetHeight;
+ panel.classList.add('animate');
+}
+stepButtons.forEach((button,n)=>button.onclick=()=>showStep(n));
+$('backstep').onclick=()=>showStep(Math.max(0,stepIndex-1));
+$('nextstep').onclick=()=>showStep((stepIndex+1)%stages.length);
+showStep(0);
+if('IntersectionObserver' in window){
+ const obs=new IntersectionObserver(entries=>{for(const e of entries)if(e.isIntersecting){e.target.classList.add('play');obs.unobserve(e.target)}});
+ obs.observe(document.querySelector('.chart'));
+}
+const film=$('tour'),chapters=Array.from(document.querySelectorAll('[data-at]'));
+const timedText=[[0,3,"Three panes. One sidebar. Follow the offline KOVAN demo.","Üç panel, tek kenar çubuğu. KOVAN demosunu çevrimdışı izleyin."],[3,7,"In the design pane, Claude is waiting for a decision about labels.","Tasarım panelinde Claude, etiketlerle ilgili kararınızı bekliyor."],[7,10,"Press Enter in this example to change its state to working.","Örnek panelde Enter tuşuna basınca durum ÇALIŞIYOR olarak değişir."],[10,14,"Press Tab to enter the sidebar. Type slash, then api.","Tab ile kenar çubuğuna geçin. Önce / sonra api yazın."],[14,18,"Press Enter once. The active marker moves to api-tests.","Enter tuşuna bir kez basın. Odak api-tests paneline geçer."],[18,22,"Press Enter to finish the example run. The sample shows 12 tests passed.","Enter ile örneği tamamlayın. Demo verisinde 12 test geçti."],[22,27,"The task board shows one task in progress and two done. Read it from a second shell.","Görev panosunu ikinci bir terminalden açın. Bir görev sürüyor, ikisi tamamlandı."],[27,31,"Run kovan demo after building KOVAN. No model account is required.","KOVAN’ı derledikten sonra kovan demo komutunu çalıştırın. Model hesabı gerekmez."]];
+if(window.VTTCue){
+ for(const [idx,lang,label] of [[2,'en','English'],[3,'tr','Türkçe']]){
+    const track=film.addTextTrack('captions', label,lang);
+    track.mode='hidden';
+    for(const line of timedText){
+        const cue=new VTTCue(line[0],line[1],line[idx]);
+        cue.line=0;
+        track.addCue(cue);
+    }
+    track.mode='disabled';
+ }
+}
+chapters.forEach(b=>b.onclick=async()=>{
+ try{film.currentTime=Number(b.dataset.at);await film.play();$('video-warning').hidden=true;}
+ catch(err){$('video-warning').hidden=false;}
+});
+film.addEventListener('timeupdate',()=>{
+ const t=film.currentTime;
+ chapters.forEach((b,i)=>b.setAttribute('aria-current',String(t>=Number(b.dataset.at)&&t<Number(chapters[i+1]?.dataset.at||27))));
+});
 </script></body></html>

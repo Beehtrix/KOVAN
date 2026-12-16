@@ -77,6 +77,6 @@ A request travels over the existing machine channel as bounded JSON on standard 
 
 ## Storage and limits
 
-The private user directory contains `flow-v1.json` beside the separate handoff journal. A file lock serializes operations on that machine. Writes use a synced temporary file and atomic replacement. There is no replication, multi-master conflict resolution, automatic deletion, or background worker after exit. Keep this directory on a local filesystem. Task text, questions and evidence references are plaintext and may also appear in shell history. Keep secrets and transcripts out. Projects filter records and routing within this account. Use separate accounts for separate trust boundaries.
+The private user directory contains `flow-v1.json` beside the separate handoff journal. Writers wait up to one second for the state lock. External observations run outside the lock. Before a write, Flow checks the snapshot again and retries if another writer changed it. Writes use a synced temporary file and atomic replacement. There is no replication, multi-master conflict resolution, automatic deletion, or background worker after exit. Keep this directory on a local filesystem. Task text, questions and evidence references are plaintext and may also appear in shell history. Keep secrets and transcripts out. Projects filter records and routing within this account. Use separate accounts for separate trust boundaries.
 
 [Real terminal scenario](../tests/flow.sh) · [Duplicate-delivery benchmark](../tests/flow_race.py) · [Source](../src/mux/machines/flow.rs)

@@ -2,7 +2,7 @@
 
 # Live machine desk · 0.9 candidate
 
-Keep the left rail visible while opening a real interactive terminal on the right. A configuration lists the only endpoints KOVAN should query. Polling starts when you explicitly open the desk or run a machine inventory. No model API, always-on KOVAN service or account is required.
+Monitor local and SSH endpoints in one list. Each `[[machine]]` entry defaults to monitoring. Set `input = true` only for a personal endpoint where you intend to type. Managed endpoints always refuse interactive joins. No hosted account or model API is needed.
 
 ## Install
 
@@ -30,6 +30,7 @@ kovan -L desk-b start --detach studio
 [[machine]]
 name = "east"
 server = "desk-a"
+input = true
 
 [[machine]]
 name = "west"
@@ -42,7 +43,7 @@ kovan machines machines.toml --json
 kovan desk --machines machines.toml
 ```
 
-Start with at least 60 columns. **F9** focuses the rail. Search for a label or machine with **/** and press **Enter**. **F10** returns to the right side. Use **q** in the rail to exit. A switched attachment leaves the source session running. Pressing a key inside the attached terminal sends normal input to that terminal. Use a disposable shell to check your selection before running a command.
+Start with at least 60 columns. The example enables input only on east. Use **F9** to focus the rail, **/** to search, **Enter** to select east and **F10** to return to its terminal. Press **q** in the rail to exit. Selecting a monitor-only row never attaches to it. Omit `input` on every host for a standalone monitor.
 
 An unavailable endpoint stays listed. The desk refreshes endpoints independently. After a disconnect, select an available row explicitly. It never routes keystrokes to the next host by itself. Reopen the desk to read a changed configuration.
 
