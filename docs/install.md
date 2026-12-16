@@ -23,10 +23,12 @@ sudo apt install git build-essential pkg-config bison libevent-dev libncurses-de
 **macOS.** Use Xcode Command Line Tools and a native toolchain. With Homebrew, install the dependencies below. Skip `rust` if a compatible toolchain is already installed.
 
 ```sh
-brew install rust pkgconf bison libevent ncurses
+brew install rust pkgconf bison libevent ncurses utf8proc jemalloc
 ```
 
 **Both platforms.** From a clean directory, run the following commands. For an existing checkout, start with the installer.
+
+If the shell cannot find Cargo or rustc, the installer checks `$CARGO_HOME/bin` (by default `~/.cargo/bin`). This adjustment lasts only for the installer. On macOS the bundled tmux build requires utf8proc and jemalloc. Keep those libraries, ncurses and libevent available under the Homebrew prefix used to build the package.
 
 ```sh
 git clone --depth 1 https://github.com/umitkacar/KOVAN.git
@@ -78,4 +80,4 @@ make check-deb        # Ubuntu only, also build and test the Debian package
 
 Use `make package` or `make deb` for packaging alone. Each output in `target/dist/` has a separate SHA-256 file. The [package builder](../scripts/package.py) includes the Rust program, tmux core, notices and dependency licenses. [Package tests](../tests/package.sh) exercise a disposable tmux server and install under a temporary home. Debian validation extracts files without changing the host package database.
 
-The Linux packages have been exercised on Ubuntu 24.04 x86-64. Native macOS archive validation, signing and notarization remain open. This project has no native Windows package.
+The Linux packages have been exercised on Ubuntu 24.04 x86-64. The arm64 macOS 26.6.2 build at `67a8291` passed a fresh-prefix install and archive tests on the build host. A Mac without the build host's Homebrew libraries, Intel Mac, signing and notarization remain unverified. This project has no native Windows package.
