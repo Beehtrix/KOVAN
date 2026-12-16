@@ -18,7 +18,7 @@ Try the [31-second video](media/kovan-tour.mp4) or [three examples](examples.md)
 
 ## Build a matching pair
 
-**There is no prebuilt package yet.** No distribution package, Homebrew formula, release binary or `cargo install` crate exists for 0.9. Build from source.
+For a user install, run `bash Install.command` from the checkout after installing the prerequisites. See [installation options](install.md) for Ubuntu, macOS and prebuilt artifacts. The steps below build a pair you can run directly from the checkout.
 
 KOVAN ships two executables that must stay together: the Rust client `kovan` and a tmux 3.8a core built from the source snapshot in this repository. The client never uses a different tmux from your PATH, because older tmux releases speak a different protocol.
 

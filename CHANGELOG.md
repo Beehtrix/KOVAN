@@ -1,5 +1,6 @@
 # KOVAN changelog
 
+- Install from source or a native archive with `Install.command`. Build Linux and macOS archives with `make package` and an Ubuntu package with `make deb`.
 ## 0.9.0-alpha.2 · desktop candidate
 
 - Open a single-server desk read-only by default. Keep detached servers detached, check explicit socket ownership and leave interactive access opt-in.

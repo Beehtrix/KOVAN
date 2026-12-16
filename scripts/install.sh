@@ -11,6 +11,10 @@ base=$(cd "$(dirname "$0")/.." && pwd -P)
 }
 version=$(awk -F '"' '/^version = "/ {print $2; exit}' "$base/Cargo.toml")
 actual=$("$bin" --version)
+if [[ $("$core" -V) != 'tmux 3.8a' ]]; then
+    echo "Expected the bundled tmux 3.8a core" >&2
+    exit 1
+fi
 # A revision-stamped build appends (SHA) to the package version.
 if [[ ! $version =~ ^[0-9][a-zA-Z0-9.+-]*$ || ( $actual != "kovan $version" && $actual != "kovan $version ("*")" ) ]]; then
     echo "Binary and source versions differ. Rebuild before installing." >&2

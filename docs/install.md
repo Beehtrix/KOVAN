@@ -1,0 +1,81 @@
+[KOVAN](../README.md) / [Getting started](getting-started.md)
+
+# Install KOVAN
+
+Use a regular terminal outside tmux. You can try the demo without a model account.
+
+| What you have | How to install | What you need |
+| --- | --- | --- |
+| A source checkout on Ubuntu or macOS | `bash Install.command` | Rust and native build tools |
+| A matching native archive | Extract it and run `bash Install.command` | Runtime libraries for the build host |
+| A local Ubuntu package | Install the `.deb` with APT | Administrator access on the target machine |
+
+The source installer is available in this repository. The package targets below build local artifacts. Check [GitHub Releases](https://github.com/umitkacar/KOVAN/releases) for published files before relying on a downloadable binary.
+
+## Install from source
+
+**Ubuntu 24.04.** Install Git, Rust 1.89+ with Cargo, and the build dependencies. The [Rust installer](https://rustup.rs/) is one way to get a recent toolchain.
+
+```sh
+sudo apt install git build-essential pkg-config bison libevent-dev libncurses-dev
+```
+
+**macOS.** Use Xcode Command Line Tools and a native toolchain. With Homebrew, install the dependencies below. Skip `rust` if a compatible toolchain is already installed.
+
+```sh
+brew install rust pkgconf bison libevent ncurses
+```
+
+**Both platforms.** From a clean directory, run the following commands. For an existing checkout, start with the installer.
+
+```sh
+git clone --depth 1 https://github.com/umitkacar/KOVAN.git
+cd KOVAN
+bash Install.command
+"$HOME/.local/bin/kovan" demo
+```
+
+The [installer](../Install.command) checks the bundled tmux sources, fetches locked Rust dependencies, builds the pair and installs it under `~/.local`. With a populated cache, use `CARGO_NET_OFFLINE=true bash Install.command`. If you want the short command in the current shell, run `export PATH="$HOME/.local/bin:$PATH"`. No shell files are edited.
+
+To keep another version intact, specify a fresh absolute prefix, for example `bash Install.command "$HOME/.local/kovan-09"`. Installation refuses conflicting files. Use `"$HOME/.local/kovan-09/bin/kovan" --version` to check which copy you are running.
+
+## Install a native archive
+
+Match the OS, processor and runtime libraries. Keep the archive and its matching SHA-256 file together. Verify the checksum against a trusted source. The checksum detects corruption and does not authenticate the publisher.
+
+```sh
+name="kovan-0.9.0-alpha.2-$(uname -s)-$(uname -m)"
+shasum -a 256 -c "$name.tar.gz.sha256" &&
+  tar -xzf "$name.tar.gz" &&
+  bash "$name/Install.command"
+```
+
+On Linux, `sha256sum -c` also works. The archive installer verifies the platform and file hashes before installing. It requires no compiler, Rust, Cargo or network. The binaries dynamically link to system libraries. On macOS keep the matching Homebrew runtime libraries installed. On Ubuntu install the runtime packages matching the build host, or use the Debian package to resolve dependencies automatically. To run in place, keep the extracted folder together and use `"$name/release/kovan" demo`.
+
+## Install a local Ubuntu package
+
+For the amd64 alpha build on Ubuntu 24.04, run these commands in the package directory. Use the actual filenames for other builds.
+
+```sh
+file=kovan_0.9.0~alpha.2-1_amd64.deb
+sha256sum -c "$file.sha256" &&
+  sudo apt install "./$file"
+/usr/bin/kovan --version
+/usr/bin/kovan demo
+```
+
+APT manages `/usr/bin/kovan`, `/usr/lib/kovan/tmux` and notices in `/usr/share/doc/kovan`. A previous user install earlier on PATH can take precedence. Check with `command -v kovan`. The package leaves the system tmux command alone.
+
+## Build and verify packages
+
+Run on the target OS and CPU. Add Python 3.9+ and jq to the source prerequisites. On Ubuntu, `make check-deb` also needs `dpkg-dev`, `binutils` and the GNU core utilities. Use a clean native checkout, without cross-compilation overrides.
+
+```sh
+cargo fetch --locked
+make check-package    # build and test the native archive
+make check-deb        # Ubuntu only, also build and test the Debian package
+```
+
+Use `make package` or `make deb` for packaging alone. Each output in `target/dist/` has a separate SHA-256 file. The [package builder](../scripts/package.py) includes the Rust program, tmux core, notices and dependency licenses. [Package tests](../tests/package.sh) exercise a disposable tmux server and install under a temporary home. Debian validation extracts files without changing the host package database.
+
+The Linux packages have been exercised on Ubuntu 24.04 x86-64. Native macOS archive validation, signing and notarization remain open. This project has no native Windows package.
