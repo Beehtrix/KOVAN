@@ -163,7 +163,7 @@ On the 20-check scale, which adds a mobile client, the same evidence gives KOVAN
 | Reproduce the checks and give usability feedback | [Validation guide](docs/testing.md) · [Two-computer network test](docs/network-test.md) |
 | Understand product decisions | [Master guide](docs/MASTER-GUIDE.md) · [Roadmap](docs/ROADMAP.md) · [Backlog](docs/BACKLOG.md) |
 | Develop a change or report a concern | [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) |
-**Platform status** · Linux packages were checked on Ubuntu 24.04 x86-64. The earlier macOS arm64 build passed source installation tests. Native Mac archive validation is pending. There is no native Windows build. The WebKit companion is Linux-only.
+**Platform status** · Linux packages were checked on Ubuntu 24.04 x86-64. The macOS arm64 archive passed [installation checks](docs/install.md) on its build host with Homebrew dependencies. There is no native Windows build. The WebKit companion is Linux-only.
 ## Take a tour
 
 ![The compact KOVAN sidebar in GNOME Terminal, with windows above a list of agents.](docs/compact.png)
