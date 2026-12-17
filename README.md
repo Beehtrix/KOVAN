@@ -49,7 +49,7 @@ One agent needs a design decision. Another is running tests. A third has finishe
 
 **[Install on Ubuntu or macOS](docs/install.md)** · [Native archive](docs/install.md#install-a-native-archive) · [Ubuntu package](docs/install.md#install-a-local-ubuntu-package)
 
-Use a regular terminal outside tmux. You need **Rust 1.89+**, Cargo, Git, make, a C compiler, pkg-config, bison, and the libevent and ncurses development files. KOVAN builds its own tmux 3.8a client from the source snapshot in this repository.
+Use a regular terminal outside tmux. Install [the prerequisites for your platform](docs/install.md#install-from-source) first. KOVAN builds tmux 3.8a from the bundled source snapshot.
 
 ```sh
 git clone --depth 1 https://github.com/umitkacar/KOVAN.git
@@ -151,6 +151,7 @@ On the 20-check scale, which adds a mobile client, the same evidence gives KOVAN
 | Watch the tour or run a handoff | [Demo video](docs/media/kovan-tour.mp4) · [Examples](docs/examples.md) |
 | Build KOVAN and run a first session | [Getting started](docs/getting-started.md) |
 | Install from source or use a native package | [Installation guide](docs/install.md) |
+| See reproduced problems and open checks | [Desktop quality review](docs/quality-audit.md) |
 | Use the rail, the read-only desk and groups | [The desk](docs/desk.md) |
 | Look up a key on any screen | [Keyboard reference](docs/keyboard.md) |
 | Coordinate different agents and review a handoff | [Workflows](docs/workflows.md) |
@@ -205,7 +206,7 @@ Run `kovan` outside tmux for **Home**. It reads the local `default` and `kovan` 
 | **/** · **n** | Search or toggle Needs You |
 | **Enter** · click a pane | Open the selected terminal for typing |
 | **p** · **Esc** | Preview without typing, then return to the list |
-| **o** or **Open terminal** | Open the selected terminal according to the desk’s input policy |
+| **o** or **Open** | Open the selected terminal according to the desk’s input policy |
 | **w** · **d** | Start a local shell or try the offline demo |
 | **s** | Enter an SSH destination. Enter connects, Esc cancels |
 | **?** · **q** | Show help or exit |
@@ -227,7 +228,7 @@ Remove these overrides when switching tools with `tmux set-option -pu @kovan-nam
 
 Home opens a monitor for shared servers at any width. The `kovan` and `kovan-demo` servers open directly for typing unless an activity feed manages their socket. Use **Ctrl-b d** to detach from a direct connection or **q** to leave the monitor.
 
-Press **p** to inspect a pane without attaching. The preview is read-only. **Open terminal**, **Enter** or **o** opens the selected workspace. **Esc** goes back. Use `desk --interactive` for an unmanaged personal server when you want to type. Ordinary text typed into a preview is never forwarded.
+Press **p** to inspect a pane without attaching. The preview is read-only. **Open**, **Enter** or **o** opens the selected workspace. **Esc** goes back. Use `desk --interactive` for an unmanaged personal server when you want to type. Ordinary text typed into a preview is never forwarded.
 
 ### Text size
 
@@ -438,7 +439,6 @@ make check
 
 The test suite also requires Python 3, jq, Bash, Git, Clippy and rustfmt. `make check` runs formatting, Clippy with warnings treated as errors, Rust tests and isolated tmux scenarios. The optional `tests/compare.py` measures fresh CLI invocations on example screens and requires a separate Herdr CLI. It is not a live latency or accuracy test.
 
-**Platform status** · Linux with GNOME Terminal and tmux 3.8a has been exercised locally. macOS and iTerm2 verification is pending. There is no native Windows build. The WebKit companion is Linux-only.
 
 ## Sources and credits
 

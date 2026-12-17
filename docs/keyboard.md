@@ -51,7 +51,7 @@ The preview is passive. Ordinary keys are ignored and never reach the pane.
 
 | Key | Action |
 | --- | --- |
-| **Enter** · **o** · click **[ Open terminal ]** | Open the previewed pane, as **Enter** does in the list |
+| **Enter** · **o** · click **[ Open ]** | Open the previewed pane, as **Enter** does in the list |
 | **p** · **Esc** | Close the preview |
 | **↑ ↓** · **PgUp PgDn** | Move to another pane while previewing |
 
@@ -98,8 +98,8 @@ The same keys work in the local desk and the machine desk. See [The desk](desk.m
 | **↑ ↓** · **j k** · mouse wheel | Move the selection |
 | **PgUp PgDn** | Move by half a page |
 | **Home End** | First or last row |
-| **Enter** · click a row | Show the selected pane on the right and focus it. Does nothing in the monitor view |
-| **/** | Search group, label and state. Type, then **Enter** to open the match |
+| **Enter** · click a row | Focus the selected terminal in interactive mode. In a monitor, **Enter** ends search and keeps the filter |
+| **/** | Search group, label and state. **Esc** clears the query |
 | **Backspace** | Delete one search character |
 | **Esc** | Clear the search |
 | **r** | Refresh now. The rail also refreshes every two seconds |

@@ -23,6 +23,10 @@ def headings(path):
 
 
 def check_links():
+    require("[historical matrix](comparison-archive.md)" in text(DOCS / "ROADMAP.md"),
+            "Roadmap must link to the archived matrix")
+    require(text(ROOT / "README.md").count("**Platform status**") == 1,
+            "Keep one authoritative platform status in README")
     count = 0
     for path in [ROOT / "README.md", *DOCS.glob("*.md"), *DOCS.glob("*.html")]:
         source = text(path)
