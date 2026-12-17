@@ -2,7 +2,7 @@
 
 # Which workspace fits your workflow?
 
-**Snapshot · 15 December 2026 · KOVAN 0.9.0-alpha.2** · [Desktop view (19 checks)](competition.md) · [Two-computer trial](competition.md#two-computer-trial) · [Offline comparison](compare.html) · [Matrix as data](comparison-data.json)
+**Snapshot · 17 December 2026 · KOVAN 0.9.0-alpha.2** · [Desktop view (19 checks)](competition.md) · [Two-computer trial](competition.md#two-computer-trial) · [Offline comparison](compare.html) · [Matrix as data](comparison-data.json)
 
 Start with the task you care about. A developer already running tools inside tmux may prioritize direct typing and shell automation. Someone reviewing changes from a phone may prioritize a mobile client and remote management. A point in one category cannot compensate for a required feature in another.
 
@@ -23,29 +23,29 @@ The checks were defined before the 0.7 workflow changes and are unchanged. Each 
 | Continuity | Return to retained work after disconnecting | Recover stored work after a server restart |
 | Interfaces | Use a web UI or integrated browser companion | Interact with an agent through a mobile client |
 
-KOVAN is scored only from its own source and the `kovan --help` output of the 0.9.0-alpha.2 build. Other tools are scored from their public repositories at the commit named in each section, read on 15 December 2026. Links are pinned to that commit so a reader sees the same text we scored. The [desktop view](competition.md) re-reads tmux, Orca, cmux and T3 Code at later commits. Every score in both views agrees.
+KOVAN is scored only from its own source and the `kovan --help` output of the 0.9.0-alpha.2 build. Other tools are scored from their public repositories at the commit named in each section, reviewed on 15 December 2026 for the original six products. Ruflo was added on 17 December using the same checks. Links are pinned to that commit so a reader sees the same text we scored. The [desktop view](competition.md) re-reads tmux, Orca, cmux and T3 Code at later commits. Every score in both views agrees.
 
 ## Evidence matrix
 
 **20 checks, including the mobile client.** The desktop totals below the table omit that check.
 
-| Category | KOVAN 0.9 | tmux | Herdr | Orca | cmux | T3 Code |
-| --- | --- | --- | --- | --- | --- | --- |
-| Terminal | AB | AB | AB | AB | AB | AB |
-| Activity | AB | — | AB | AB | AB | AB |
-| Attention | AB | AB | AB | AB | AB | AB |
-| Organization | AB | AB | AB | AB | AB | AB |
-| Handoff | AB | — | AB | AB | AB | AB |
-| Review | AB | — | — | AB | A | AB |
-| Automation | AB | A | AB | AB | AB | AB |
-| Remote | AB | A | AB | AB | AB | AB |
-| Continuity | AB | A | AB | AB | AB | AB |
-| Interfaces | A | — | B | AB | AB | AB |
-| **Total / 20** | **19** | **9** | **17** | **20** | **19** | **20** |
+| Category | KOVAN 0.9 | tmux | Herdr | Orca | cmux | T3 Code | Ruflo |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Terminal | AB | AB | AB | AB | AB | AB | AB |
+| Activity | AB | — | AB | AB | AB | AB | AB |
+| Attention | AB | AB | AB | AB | AB | AB | AB |
+| Organization | AB | AB | AB | AB | AB | AB | AB |
+| Handoff | AB | — | AB | AB | AB | AB | AB |
+| Review | AB | — | — | AB | A | AB | AB |
+| Automation | AB | A | AB | AB | AB | AB | AB |
+| Remote | AB | A | AB | AB | AB | AB | A |
+| Continuity | AB | A | AB | AB | AB | AB | AB |
+| Interfaces | A | — | B | AB | AB | AB | AB |
+| **Total / 20** | **19** | **9** | **17** | **20** | **19** | **20** | **19** |
 
-**Desktop totals out of 19** · KOVAN 19, tmux 9, Herdr 16, Orca 19, cmux 18 and T3 Code 19.
+**Desktop totals out of 19** · KOVAN 19, tmux 9, Herdr 16, Orca 19, cmux 18, T3 Code 19 and Ruflo 18.
 
-The [desktop view](competition.md) is this matrix without Interfaces B, the mobile check, for every tool. Only Herdr, Orca, cmux and T3 Code lose a point there. The desktop view also lists the [conditions behind each KOVAN point](competition.md#evidence-matrix), such as Linux-only browsing and an authenticated GitHub CLI for pull requests.
+The [desktop view](competition.md) is this matrix without Interfaces B, the mobile check, for every tool. Herdr, Orca, cmux, T3 Code and Ruflo lose a point there. The desktop view also lists the [conditions behind each KOVAN point](competition.md#evidence-matrix), such as Linux-only browsing and an authenticated GitHub CLI for pull requests.
 
 A saved note and a resumed agent conversation both qualify as retained context, although they carry different amounts of information. A text diff and a full editing surface also differ. The table makes no claim about speed, detection accuracy or polish.
 
@@ -75,7 +75,7 @@ Evidence is the 0.9.0-alpha.2 source and its `kovan --help` output.
 - **Review AB** · `kovan review` and `--staged` read local diffs; `--pr N` and `--prs` read GitHub pull requests through `gh` ([review](../src/review.rs)). KOVAN does not create pull requests.
 - **Automation AB** · `kovan list` prints JSON; `kovan wait %ID --until STATE --timeout-ms N --json` waits for a named state with a deadline ([wait](../src/mux/wait.rs)).
 - **Remote AB** · `kovan remote HOST` starts or resumes KOVAN over SSH. `kovan machines FILE` gives a live inventory and `kovan desk --machines FILE` puts local and SSH machines on one rail ([machine desk](machines.md), [machines source](../src/mux/machines.rs), [network test](../tests/network.py)).
-- **Continuity AB** · tmux sessions survive client disconnects. After a server restart, `kovan restore ID %TO` copies a recorded task into an empty pane from the journal, which lives outside tmux ([what persists](architecture.md#data-and-journals)). Pane layout, lanes and task titles are tmux pane options and are **not** recovered after a server restart.
+- **Continuity AB** · tmux sessions survive client disconnects. After a server restart, `kovan restore ID %TO` copies a recorded task into an empty pane from the journal, which lives outside tmux ([what persists](architecture.md#data-and-journals)). The later [workspace checkpoint](workspace-recovery.md) also restores a saved layout and labels in fresh shells.
 - **Interfaces A** · `kovan browse [URL]` opens an optional Linux WebKit window ([browser](../src/browser.py)). There is no mobile client, so Interfaces B is —.
 
 The two-computer trial in [competition.md](competition.md#two-computer-trial) covered Linux only. macOS, host restart and a dropped link during typing remain untested.
@@ -99,6 +99,23 @@ Repository head [11a8b26](https://github.com/manaflow-ai/cmux/blob/11a8b26ee1eab
 ### T3 Code · 20
 
 Repository head [b99374d](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/README.md) documents desktop, web and iOS and Android clients on one server, and remote machines over LAN, Tailscale or T3 Connect. [Thread organization](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/docs/user/thread-sidebar.md), [delegation](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/docs/user/subagents.md), [source control](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/docs/user/source-control.md) (review and merge pull requests), [remote access](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/docs/user/remote-access.md) and [terminals](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/docs/user/terminal.md) with scrollback across reconnects cover the other categories. The [terminal drawer](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/apps/web/src/components/ThreadTerminalDrawer.tsx) provides splits. The [`t3_thread_wait` tool](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/apps/server/src/mcp/toolkits/orchestrator/tools.ts#L304-L317) takes a [timeout and `untilDelegatedWorkSettled` / `untilOutput` conditions](https://github.com/pingdotgg/t3code/blob/b99374db6e923f5a3bc1672561295aa01d4d36e3/packages/contracts/src/orchestratorMcp.ts#L653-L686), which earns Automation B. The wait timeout is capped at 45 seconds per call.
+
+### Ruflo · 19
+
+**19/20 overall · 18/19 desktop** · Reviewed on 17 December 2026 at [9c032d2](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/README.md). This is a source and documentation review. The checks span optional integrations that can require different clients, permissions and accounts. The desktop calculation removes only Interfaces B for every project. A phone-dependent operation elsewhere in the rubric still counts, so the score does not promise a single desktop configuration.
+
+| Category | A · evidence | B · evidence |
+| --- | --- | --- |
+| Terminal | [Agent Teams](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/docs/USERGUIDE.md#L1854-L1920) documents a split-pane mode through Claude Code and tmux. This requires the experimental integration. | The optional Claude Code [prompt band](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/plugins/ruflo-console/hooks/views/bar.ts#L235-L259) links to console views while you type. |
+| Activity | The [phone host](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/phone-host/README.md#L84-L94) tracks active and completed turns for Claude and Codex. | [The Room](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/plugins/ruflo-console/README.md#L80-L85) surfaces approvals and questions. |
+| Attention | [Task completion hooks](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/docs/USERGUIDE.md#L1902-L1920) can notify the lead. | [Needs you](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/plugins/ruflo-console/README.md#L82-L85) opens a session from the queue and acknowledges finished work after preview. |
+| Organization | [Task creation](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/v3/@claude-flow/cli/src/mcp-tools/task-tools.ts#L261-L304) binds task descriptions and assigned agents. | [Named teams](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/docs/USERGUIDE.md#L1872-L1895) group tasks and workers. |
+| Handoff | [Claim transfer and acceptance](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/v3/@claude-flow/cli/src/mcp-tools/claims-tools.ts#L232-L369) pass work to a named claimant. | [Saved sessions](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/v3/@claude-flow/cli/src/mcp-tools/session-tools.ts#L414-L468) can include tasks and memory. |
+| Review | [Diff analysis](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/v3/@claude-flow/cli/src/commands/analyze.ts#L45-L133) inspects local file changes and risk. This is a change summary. | [PR creation](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/v3/@claude-flow/cli/src/mcp-tools/github-tools.ts#L291-L321) uses authenticated GitHub CLI access. A local fallback record alone would not qualify. |
+| Automation | [Task status](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/v3/@claude-flow/cli/src/mcp-tools/task-tools.ts#L309-L344) returns structured data. | [Managed agent prompt](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/v3/@claude-flow/cli/src/mcp-tools/managed-agent-tools.ts#L362-L400) waits for idle with a caller-supplied time limit. This requires a managed session. |
+| Remote | [Full phone pairing](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/phone-host/README.md#L84-L97) permits remote terminal and agent tabs. Both ends must opt in. | **Unconfirmed.** [Federation](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/plugins/ruflo-federation/commands/federation.md#L6-L20) lists peers, exchanges messages and manages trust. We found no operator view or command for managing terminal sessions across multiple connected hosts together. |
+| Continuity | A phone disconnect [stops stream listeners](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/phone-host/src/full-methods.mjs#L252-L269). The client can [list and resubscribe](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/phone-host/src/full-methods.mjs#L345-L371) to surviving terminals with scrollback. | [Session restore](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/v3/@claude-flow/cli/src/mcp-tools/session-tools.ts#L480-L552) reloads saved task records after restart. Live processes are outside this check. |
+| Interfaces | [RuVocal](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/ruflo/src/ruvocal/README.md#L1-L12) provides a web interface. | [Mobile pairing](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/phone-host/README.md#L13-L25) supports the RuFlo or Orca phone app. |
 
 ## Where KOVAN leads and where it trails
 
