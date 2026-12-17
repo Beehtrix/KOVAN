@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="68" viewBox="0 0 300 68" role="img" aria-label="Watch 31s demo">
+  <rect x="1" y="1" width="298" height="66" rx="14" fill="#191f28" stroke="#464e59" stroke-width="2"/>
+  <path d="M4 2v28l23-14z" transform="translate(23 20) scale(.82)" fill="#ffce5b" stroke="#ffce5b" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="65" y="42" font-family="Arial,Helvetica,sans-serif" font-weight="bold" font-size="22" fill="#f6f7f9">Watch 31s demo</text>
+  <path d="M257 34h18m-8-8 8 8-8 8" fill="none" stroke="#f6f7f9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -49,6 +49,12 @@ The [14 December record](comparison-archive.md#evidence-matrix) preserves the or
 | [cmux](https://github.com/manaflow-ai/cmux/blob/23532758bf7777befe8d3127da5b254c80479b7f/cmux-tui/spec/cli.md#L599-L620) | Single command in the TUI | `agent start` accepts a split, working directory, agent launcher and [initial prompt arguments](https://github.com/manaflow-ai/cmux/blob/23532758bf7777befe8d3127da5b254c80479b7f/cmux-tui/spec/cli.md#L656-L661). |
 | [T3 Code](https://github.com/pingdotgg/t3code/blob/59557c97061664f82027bd8da72804a0af42aacd/apps/server/src/cli/thread.ts#L1039-L1077) | Single command into a thread | `thread start` accepts a project path, message and provider options. This establishes thread launch. A new terminal pane remains unconfirmed. |
 
+## Where Ruflo fits
+
+[Ruflo’s setup and first task](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/README.md#run-your-first-task) add agents, hooks, memory and an MCP server to a project. Its [Mission Control](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/README.md#mission-control) documents run inspection, replay and usage tracking. Start there if you want to configure a project-level agent workflow.
+
+KOVAN starts with terminal sessions. Use `kovan desk` to observe a running tmux server without adding a client, or [launch a prepared task](workspace-recovery.md) in a fresh session. The two tools can address different parts of the same workflow. We have not tested them together. Ruflo was reviewed after the six-tool snapshot, so it has no score in that table.
+
 ## Two-computer trial
 
 **One Linux trial · KOVAN 0.9.0-alpha.1 · 5/5 input markers reached only their intended pane.**
