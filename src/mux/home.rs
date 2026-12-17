@@ -402,7 +402,7 @@ impl Home {
                 "KEYS",
                 "0–9     Filter by workspace",
                 "↑ ↓     Select a terminal",
-                "Enter   Open terminal to type",
+                "Enter   Open workspace",
                 "p       Read-only preview",
                 "n       Needs you",
                 "/       Search",
@@ -536,10 +536,18 @@ impl Home {
                 c.put((w - 13, y), 13, &format!("● {state}"), tint, bg, false)?;
             }
         }
+        let open_action = if rows
+            .get(self.selected)
+            .is_some_and(|&(i, _)| matches!(self.data[i].socket.as_str(), "kovan" | "kovan-demo"))
+        {
+            "Open"
+        } else {
+            "Monitor"
+        };
         let footer = if let Some(host) = &self.ssh {
             format!("  SSH  {}▏   Enter connect · Esc cancel", host)
         } else if self.preview && !self.editing {
-            "  Enter Open to type    Esc Back".to_string()
+            format!(" Enter {open_action}   Esc Back")
         } else if self.editing || !self.query.is_empty() {
             format!(
                 "  / {}   Enter {}    Esc clear",
@@ -550,8 +558,10 @@ impl Home {
             format!("  {}", self.note)
         } else if rows.is_empty() {
             "  r Refresh   ? Keys   q Quit".into()
+        } else if width < 55 {
+            format!(" Enter {open_action}  / Find  ? Keys  q Quit")
         } else {
-            "  Click / Enter to type    p Preview   / Find   n Needs you   q Quit".into()
+            format!(" Enter {open_action}  p Preview  / Find  ? Keys  q Quit")
         };
         c.put((x, h - 1), width, &footer, HONEY, SIDE, false)?;
         Ok(c.bytes)
@@ -996,6 +1006,33 @@ mod tests {
     }
 
     #[test]
+    fn failed_workspace_remains_visible_without_an_activation_target() {
+        let mut failed = space("default", "$1", "studio");
+        failed.unavailable = true;
+        failed.panes.clear();
+        let rows = desk::items(
+            Groups::default().arrange(vec![failed, space("default", "$2", "docs")]),
+            "$2",
+            "%1",
+        );
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].state, "error");
+        assert!(rows[0].key.is_empty());
+        assert!(rows[1].active);
+    }
+
+    #[test]
+    fn shared_home_never_promises_input_and_keeps_quit_visible() {
+        let mut home = Home::default();
+        home.replace(vec![space("default", "$1", "studio")]);
+        for w in [40, 60, 68, 80, 110] {
+            let screen = String::from_utf8(home.draw_size(w, 20).unwrap()).unwrap();
+            assert!(!screen.contains("to type"), "width {w}");
+            assert!(screen.contains("q Quit"), "width {w}");
+        }
+    }
+
+    #[test]
     fn home_empty_state_does_not_invite_attachment() {
         let mut view = Home::default();
         let screen = String::from_utf8(view.draw_size(80, 24).unwrap()).unwrap();
@@ -1150,7 +1187,7 @@ pub(super) fn grouped(mux: Mux, path: &str, json: bool) -> io::Result<()> {
 fn zoom_start(width: usize) -> Option<usize> {
     (width - Home::rail(width) >= 47).then(|| width - 11 - zoom::WIDTH)
 }
-const OPEN: &str = " [ Open terminal ] ";
+const OPEN: &str = " [ Open ] ";
 fn open_start(cols: usize) -> usize {
     cols.saturating_sub(OPEN.len() + 1)
 }

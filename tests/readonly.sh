@@ -76,4 +76,13 @@ for i in {1..50}; do
 done
 source_tmux capture-pane -p -t lab:Alpha.0 | grep -qx x
 assert_safe
-echo 'PASS  zero observer clients, external input, focus and original geometry preserved'
+display_tmux send-keys -t '=view:' q
+for i in {1..50}; do
+  if ! display_tmux has-session -t '=view' 2>/dev/null; then break; fi
+  sleep .05
+done
+if display_tmux has-session -t '=view' 2>/dev/null; then
+    echo 'Monitor stayed in search after Enter' >&2
+    exit 1
+fi
+echo 'PASS  zero observer clients, external input, exit after search, focus and original geometry preserved'

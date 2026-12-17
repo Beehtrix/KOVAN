@@ -247,6 +247,7 @@ impl Rail {
                 self.query.clear();
                 self.edit("");
             }
+            Enter if self.read_only => self.editing = false,
             Enter => return Action::Open,
             Backspace if self.editing => {
                 self.query.pop();
@@ -337,18 +338,27 @@ impl Rail {
                 } else if self.zoom_hint {
                     put(zoom::HINT, w, HONEY, SLATE, false)?;
                 } else if self.editing || !self.query.is_empty() {
+                    let hint = if w >= 22 {
+                        if tr {
+                            "  Esc sil"
+                        } else {
+                            "  Esc clear"
+                        }
+                    } else {
+                        ""
+                    };
                     let mut start = self.query.len();
                     let mut used = 0;
                     for (i, c) in self.query.char_indices().rev() {
                         used += c.width().unwrap_or(0);
-                        if used > w.saturating_sub(4) {
+                        if used > w.saturating_sub(4 + hint.len()) {
                             break;
                         }
                         start = i;
                     }
                     let cursor = if self.editing { "▏" } else { "" };
                     put(
-                        &format!(" / {}{cursor}", &self.query[start..]),
+                        &format!(" / {}{cursor}{hint}", &self.query[start..]),
                         w,
                         HONEY,
                         SLATE,
@@ -381,10 +391,10 @@ impl Rail {
                         " / Ara   ↵ Aç   F10 Dön"
                     } else if self.read_only {
                         " / Find   q Exit   Read only"
-                    } else if w >= 27 {
-                        " / Find   ↵ Open   q Home"
+                    } else if w >= 32 {
+                        " F9 Menu  F10 Type  / Find  q Quit"
                     } else {
-                        " / Find   q Home"
+                        " F9/F10  / Find  q Quit"
                     };
                     put(hint, w, MUTED, SLATE, false)?;
                 }
@@ -691,6 +701,10 @@ fn run_inner(
             }
             Action::Open if !read_only && layout.page > 0 && layout.width >= 4 => {
                 if let Some(item) = rail.current() {
+                    if item.key.is_empty() {
+                        rail.error = Some("Workspace unavailable".into());
+                        continue;
+                    }
                     let key = item.key.clone();
                     match activate(&key) {
                         Ok(()) => {
@@ -762,6 +776,21 @@ mod tests {
         assert!(matches!(r.click(5, l), Action::Open));
         assert_eq!(r.current().unwrap().key, "two");
         assert!(matches!(r.click(9, l), Action::Redraw));
+    }
+
+    #[test]
+    fn monitor_enter_keeps_filter_and_returns_to_navigation() {
+        let mut r = Rail {
+            read_only: true,
+            ..Default::default()
+        };
+        r.replace(Ok(vec![item("A", "one", false), item("B", "two", false)]));
+        key(&mut r, KeyCode::Char('/'));
+        key(&mut r, KeyCode::Char('t'));
+        assert!(matches!(key(&mut r, KeyCode::Enter), Action::Redraw));
+        assert!(!r.editing);
+        assert_eq!(r.query, "t");
+        assert!(matches!(key(&mut r, KeyCode::Char('q')), Action::Quit));
     }
 
     #[test]
