@@ -32,7 +32,7 @@ def check_links():
         source = text(path)
         require(source.count("```") % 2 == 0, f"Unclosed block in {path}")
         links = re.findall(r"\]\(([^)\s]+)\)", source)
-        links.extend(re.findall(r'(?:href|src)="([^"]+)"', source))
+        links.extend(re.findall(r'(?:href|src|srcset)="([^"]+)"', source))
         for link in links:
             url = urlsplit(link)
             if url.scheme or url.netloc:
@@ -139,6 +139,17 @@ def check_comparison():
 
 
 def check_tour():
+    from xml.etree import ElementTree
+
+    readme = text(ROOT / "README.md")
+    for path in re.findall(r'(?:src|srcset)="([^"]+\.svg)"|\]\(([^)]+\.svg)\)', readme):
+        name = next(part for part in path if part)
+        svg = ElementTree.parse(ROOT / name).getroot()
+        require(svg.get("viewBox") and svg.get("role") == "img", f"Missing SVG metadata in {name}")
+        if name in ("docs/kovan.svg", "docs/media/task-flow.svg"):
+            content = text(ROOT / name)
+            require("@keyframes" in content and "prefers-reduced-motion" in content,
+                    f"Missing motion or reduced motion fallback in {name}")
     page = text(DOCS / "index.html")
     media = DOCS / "media"
     for relative in ("media/kovan-tour.mp4", "media/cover.png"):
