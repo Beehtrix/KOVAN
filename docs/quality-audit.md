@@ -24,6 +24,5 @@ Generated build directories can consume space after repeated package checks. Kee
 ## Remaining acceptance work
 
 - Recheck readiness against labelled, real-world Claude and Codex transitions. Regression fixtures alone cannot establish a detection accuracy percentage.
-- Test complete recovery of window geometry, folders, labels and task state on a new server. A task record alone cannot restore a process.
-- Launch a prepared agent from one explicit operator action. Record process creation, readiness and actual work separately.
+- [Checkpoint recovery and launch](workspace-recovery.md) now have isolated Linux tests for a saved layout and a shell launch. Test provider readiness, additional layouts, abrupt host failure and recovery on macOS separately.
 - Before distributing binaries, check clean-host dependencies, verify signatures and download the published files independently. A successful build on the packaging host covers only that environment.

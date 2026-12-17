@@ -4,10 +4,12 @@ mod fleet;
 mod home;
 mod inbox;
 mod journal;
+mod launch;
 mod lifecycle;
 mod machines;
 mod tasks;
 mod wait;
+mod workspace;
 use crate::{
     detect,
     sidebar::{self, Row},
@@ -35,6 +37,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan transfer FILE FROM TO --id REQUEST --note TEXT [--stage STAGE]
   kovan home [--groups FILE]           Local workspaces, previews and SSH
   kovan demo [--detach]                Three offline interactive examples
+  kovan launch AGENT DIR TASK          Preview and press Enter to start Claude, Codex or a shell
   kovan report AGENT STATE             Publish a pane-local status for 30 seconds
   kovan report clear                   Clear the current pane's report
   kovan start [--detach] [NAME]        Launch an isolated session (default: main)
@@ -56,6 +59,8 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan fleet HOST=FILE... [--html]    Combine saved inbox snapshots offline
   kovan history [ID] [--json]          Local handoff history, even after shutdown
   kovan restore ID %TO                 Copy recorded task into an empty pane
+  kovan -L SERVER -t SESSION save-workspace NAME   Save a private layout checkpoint
+  kovan -L SERVER recover-workspace NAME SESSION   Rebuild in a fresh detached session
   kovan --version
 Inside tmux, select the sidebar and use / search, a attention, Enter focus, ? help, q quit.
 Set pane options @kovan-agent and @kovan-name for wrappers and custom labels.";
@@ -813,6 +818,7 @@ pub fn run() -> io::Result<()> {
                     | "accept"
                     | "cancel"
                     | "restore"
+                    | "save-workspace"
                     | "history"
             )
         ) {
@@ -842,6 +848,11 @@ pub fn run() -> io::Result<()> {
         [] if mux.anchor.is_some() => mux.open()?,
         [] if mux.socket.is_empty() => home::open(mux)?,
         ["home"] => home::open(mux)?,
+        ["launch", agent, dir, task] if mux.socket.is_empty() && mux.anchor.is_none() => {
+            launch::run(agent, dir, task)?
+        }
+        ["save-workspace", name] => workspace::save(&mux, name)?,
+        ["recover-workspace", name, session] => workspace::recover(&mux, name, session)?,
         ["desk", "--machines", file] if mux.socket.is_empty() && mux.anchor.is_none() => {
             machines::run(&mux, "desk", &[file])?
         }
