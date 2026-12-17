@@ -36,6 +36,8 @@ The [14 December record](comparison-archive.md#evidence-matrix) preserves the or
 
 ## Can I start an agent with a task?
 
+**After the snapshot** · [`kovan launch`](workspace-recovery.md) now previews a prepared task and starts a new session on Enter. The local shell path has an integration test. The table below preserves the original evidence and scores.
+
 **Additional check outside the score.** From a chosen folder, can one action open a new Claude or Codex terminal pane with an initial task? A launch alone gives no evidence that work began or finished.
 
 | Product | Documented launch path | What the operator needs |

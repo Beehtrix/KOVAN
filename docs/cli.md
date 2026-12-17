@@ -20,7 +20,7 @@ The order is fixed: the server selector comes first, then `-t`, then the verb. A
 | --- | --- |
 | `-L NAME` | Use the named tmux server `NAME` through KOVAN's bundled tmux core. |
 | `-S SOCKET` | Use the tmux server at socket path `SOCKET`. The path must be absolute, its directory must belong to you without group or other write access, and an existing socket must be owned by you. A path that does not exist yet is accepted (first start, offline `history`). |
-| `-t SESSION` | Select one session by its exact name. Accepted only before `list`, `open`, `next`, `desk`, `board`, `task`, `lane`, `wait`, `inbox`, `handoff`, `accept`, `cancel`, `restore` and `history`. Any other verb fails with `this command does not take -t SESSION`. |
+| `-t SESSION` | Select one session by its exact name. Accepted before `list`, `open`, `next`, `desk`, `board`, `task`, `lane`, `wait`, `inbox`, `handoff`, `accept`, `cancel`, `restore`, `save-workspace` and `history`. |
 
 Session names, host labels, project names, worker names, skills, task IDs and request IDs share one rule: 1–48 ASCII letters, digits, `_` or `-`, not starting with `-`. <!-- src/mux.rs:398-410 -->
 
@@ -141,6 +141,8 @@ One rail across the hosts in a [machines file](#machines). Run outside tmux with
 Example: `kovan desk --machines machines.toml --mesh`
 
 ### `start`
+
+For a prepared prompt use `kovan launch AGENT DIR TASK` outside tmux. Choose `shell`, `codex` or `claude`. Press Enter at the preview to create a new session. To save an existing session use `kovan -L SERVER -t SESSION save-workspace NAME`. Rebuild it using `kovan -L SERVER recover-workspace NAME NEW_SESSION`. Both workspace commands also accept `-S SOCKET` instead of `-L SERVER`. See [launch and recovery limits](workspace-recovery.md).
 
 ```text
 kovan [-L NAME | -S SOCKET] start [--detach] [NAME]

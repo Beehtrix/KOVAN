@@ -152,6 +152,7 @@ On the 20-check scale, which adds a mobile client, the same evidence gives KOVAN
 | Build KOVAN and run a first session | [Getting started](docs/getting-started.md) |
 | Install from source or use a native package | [Installation guide](docs/install.md) |
 | See reproduced problems and open checks | [Desktop quality review](docs/quality-audit.md) |
+| Start a task or recover a saved layout | [Launch and workspace recovery](docs/workspace-recovery.md) |
 | Use the rail, the read-only desk and groups | [The desk](docs/desk.md) |
 | Look up a key on any screen | [Keyboard reference](docs/keyboard.md) |
 | Coordinate different agents and review a handoff | [Workflows](docs/workflows.md) |

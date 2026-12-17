@@ -34,6 +34,8 @@ integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/desk.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/readonly.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/workflow.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/workspace.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/launch.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/flow.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/machines.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/install.sh
