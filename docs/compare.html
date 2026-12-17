@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>Compare six agent workspaces · KOVAN</title>
+<title>Compare seven agent workspaces · KOVAN</title>
 <style>
 *{box-sizing:border-box}
 :root{--paper:#12171f;--line:#313a47;--muted:#b5bfd0;--gold:#ffd271;--green:#95e6c3}
@@ -23,7 +23,8 @@ button,a{font:inherit;color:inherit}
 button{padding:8px 14px;background:var(--paper);border:1px solid #454f60;border-radius:10px;cursor:pointer}
 button:hover,button[aria-pressed=true]{color:var(--gold);border-color:var(--gold)}
 :focus-visible{outline:3px solid var(--gold);outline-offset:4px}
-#cards{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+#cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+@media(min-width:1000px){#cards:has(.card:nth-child(7):not([hidden])){grid-template-columns:repeat(4,minmax(0,1fr))}}
 .card{border:1px solid var(--line);background:var(--paper);border-radius:14px;padding:16px 18px}
 .name{font-weight:650;font-size:17px}
 .name span{font:600 16px monospace;color:var(--green)}
@@ -32,7 +33,7 @@ button:hover,button[aria-pressed=true]{color:var(--gold);border-color:var(--gold
 #summary{font:14px monospace;margin:20px 0;color:var(--gold)}
 table{border-spacing:0;table-layout:fixed;width:100%;font-size:14px}
 th,td{text-align:center;padding:14px 4px;border-bottom:1px solid var(--line)}
-th:first-child{width:44%;text-align:left;font-weight:500}
+th:first-child{width:37%;text-align:left;font-weight:500}
 thead th{position:sticky;top:0;background:#1b2330;z-index:1}
 tr th:first-child{padding-left:12px}
 tr.selected th:first-child{color:var(--gold)}
@@ -77,7 +78,7 @@ small{color:var(--muted);display:block;font-weight:400}
 </style>
 </head>
 <body><main>
-<header><b>KOVAN / FIELD GUIDE</b><span>15 DEC 2026 · OFFLINE</span></header>
+<header><b>KOVAN / FIELD GUIDE</b><span>17 DEC 2026 · OFFLINE</span></header>
 <h1>Which tools fit your work?</h1>
 <p>Choose your priorities. Each documented feature earns one point across supported clients and optional configurations.</p>
 <nav id="scope" aria-label="Comparison scope">
@@ -86,6 +87,7 @@ small{color:var(--muted);display:block;font-weight:400}
 <button data-scope="archive" aria-pressed="false">Dec 14 archive</button>
 </nav>
 <p id="context"></p>
+<p id="ruflo"><a href="comparison.md#ruflo--19">Ruflo evidence ↗</a> · Includes Agent Teams, the console and optional phone access. Federation peers alone do not establish multi-host terminal management.</p>
 <nav aria-label="Check presets">
 <button data-preset="all" aria-pressed="true">All checks</button>
 <button data-preset="desk" aria-pressed="false">Terminal focus</button>
@@ -97,9 +99,9 @@ small{color:var(--muted);display:block;font-weight:400}
 <aside id="remaining"><b id="gap-title"></b><p id="gap-description"></p></aside>
 <details id="launch">
 <summary>Can one action start an agent with a task? · Extra check outside the score</summary>
-<p>KOVAN 0.9 starts a workspace. Running the agent and giving it the task are separate steps. tmux can start a program with arguments. Herdr expects a prepared shell pane.</p>
-<p>Orca can launch a worker for an existing task. cmux TUI can start an agent with a folder, split and arguments. T3 Code can start a thread with a project and message.</p>
-<a href="competition.md#can-i-start-an-agent-with-a-task">Compare the six launch paths and prerequisites</a>
+<p>KOVAN now previews a task and starts a new session on Enter with <code>kovan launch</code>. tmux can start a program with arguments. Herdr expects a prepared shell pane.</p>
+<p>Orca can launch a worker for an existing task. cmux TUI can start an agent with a folder, split and arguments. T3 Code can start a thread with a project and message. Ruflo supports an initial agent prompt through a paired phone with full access.</p>
+<a href="competition.md#can-i-start-an-agent-with-a-task">Compare the seven launch paths and prerequisites</a>
 </details>
 <p id="summary" role="status"></p>
 <p>Yes = evidence found. A dash means this check was not established in the selected sources. Coverage is independent of quality or speed. cmux includes desktop and TUI features.</p>
@@ -109,8 +111,8 @@ small{color:var(--muted);display:block;font-weight:400}
 <a href="competition.md">Desktop evidence</a><a href="competition.md#two-computer-trial">Two-computer trial</a><a href="comparison-archive.md">Archive and scoring</a><a href="index.html">Try the KOVAN tour</a></div>
 </main>
 <script id="rubric" type="application/json">{"names":["KOVAN 0.7","tmux","Herdr","Orca","cmux","T3 Code"],"checks":[["Terminal","Split an interactive terminal","Keep a persistent navigator visible while typing"],["Activity","Distinguish working from ready","Show that a person needs to answer or approve"],["Attention","Signal completion or a notification","Filter, acknowledge or focus outstanding items"],["Organization","Associate named work with a pane or agent","Organize work manually into groups or projects"],["Handoff","Explicitly pass a task between agents or their panes","Retain useful task context after the process exits"],["Review","Inspect local code changes","Review or create a pull request"],["Automation","Read structured status from a CLI or API","Wait for a named state with an explicit timeout"],["Remote","Attach to work on a remote host","Manage multiple connected machines together"],["Continuity","Return to retained work after disconnecting","Recover stored work after a server restart"],["Interfaces","Use a web UI or integrated browser companion","Interact with an agent through a mobile client"]],"evidence":[["AB","AB","AB","AB","AB","AB","AB","A","AB","A"],["A","-","-","AB","-","-","A","A","A","-"],["AB","AB","AB","AB","AB","-","AB","AB","AB","B"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","AB"],["AB","AB","AB","AB","B","A","AB","AB","AB","AB"],["AB","AB","AB","AB","AB","AB","A","AB","AB","AB"]]}</script>
-<script id="full" type="application/json">{"names":["KOVAN 0.9","tmux","Herdr","Orca","cmux","T3 Code"],"evidence":[["AB","AB","AB","AB","AB","AB","AB","AB","AB","A"],["AB","-","AB","AB","-","-","A","A","A","-"],["AB","AB","AB","AB","AB","-","AB","AB","AB","B"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","AB"],["AB","AB","AB","AB","AB","A","AB","AB","AB","AB"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","AB"]]}</script>
-<script id="desktop" type="application/json">{"names":["KOVAN 0.9","tmux","Herdr","Orca","cmux","T3 Code"],"evidence":[["AB","AB","AB","AB","AB","AB","AB","AB","AB","A"],["AB","-","AB","AB","-","-","A","A","A","-"],["AB","AB","AB","AB","AB","-","AB","AB","AB","-"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","A"],["AB","AB","AB","AB","AB","A","AB","AB","AB","A"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","A"]]}</script>
+<script id="full" type="application/json">{"names":["KOVAN 0.9","tmux","Herdr","Orca","cmux","T3 Code","Ruflo"],"evidence":[["AB","AB","AB","AB","AB","AB","AB","AB","AB","A"],["AB","-","AB","AB","-","-","A","A","A","-"],["AB","AB","AB","AB","AB","-","AB","AB","AB","B"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","AB"],["AB","AB","AB","AB","AB","A","AB","AB","AB","AB"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","AB"],["AB","AB","AB","AB","AB","AB","AB","A","AB","AB"]]}</script>
+<script id="desktop" type="application/json">{"names":["KOVAN 0.9","tmux","Herdr","Orca","cmux","T3 Code","Ruflo"],"evidence":[["AB","AB","AB","AB","AB","AB","AB","AB","AB","A"],["AB","-","AB","AB","-","-","A","A","A","-"],["AB","AB","AB","AB","AB","-","AB","AB","AB","-"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","A"],["AB","AB","AB","AB","AB","A","AB","AB","AB","A"],["AB","AB","AB","AB","AB","AB","AB","AB","AB","A"],["AB","AB","AB","AB","AB","AB","AB","A","AB","A"]]}</script>
 <script>
 'use strict';
 const archive=JSON.parse(document.querySelector('#rubric').textContent);
@@ -125,7 +127,7 @@ const el=(tag,parent,text='')=>{
   parent.append(node);
   return node;
 };
-const cards=archive.names.map(name=>{
+const cards=full.names.map(name=>{
   const heading=el('th',document.querySelector('#head'),name);
   heading.scope='col';
   const card=el('div',document.querySelector('#cards'));
@@ -139,7 +141,7 @@ const cards=archive.names.map(name=>{
   const bar=el('div',track);
   const gap=el('div',card);
   gap.className='gap';
-  return {heading,title,score,bar,gap};
+  return {heading,title,score,bar,gap,card};
 });
 const rows=[];
 checks.forEach(([category,a,b],group)=>{
@@ -161,6 +163,7 @@ checks.forEach(([category,a,b],group)=>{
 });
 const presets={all:checks.map((_,i)=>i),desk:[0,1,2,6],team:[1,2,3,4,5],remote:[7,8,9],none:[]};
 const buttons=document.querySelectorAll('[data-preset]');
+const rufloNotes={'0A':'Agent Teams + tmux','0B':'Console band','1A':'Phone host','5A':'Diff analysis','5B':'GitHub CLI','6B':'Managed agent','7A':'Full phone pairing','7B':'Peer list only','8A':'Live host','8B':'Saved state','9A':'RuVocal','9B':'Phone add-on'};
 const conditions={
   '0B': ['Personal server, --interactive','Mouse mode'],
   '5B': ['Read-only via configured gh'],
@@ -174,6 +177,7 @@ function render(key){
   rows.forEach(r=>r.row.classList.toggle('selected',r.box.checked));
   const covered=(r,n)=>modes[scope].evidence[n][r.group].includes(r.code);
   cards.forEach((card,n)=>{
+    if(card.card.hidden)return;
     const gaps=filtered.filter(r=>!covered(r,n));
     const total=filtered.length-gaps.length;
     card.score.textContent=filtered.length?total+' / '+filtered.length:'—';
@@ -202,15 +206,21 @@ function setScope(key){
   tabs.forEach(t=>t.setAttribute('aria-pressed',String(t.dataset.scope===key)));
   document.querySelector('#context').textContent=scope==='desktop'?
     'KOVAN 0.9, Orca and T3 Code tie on documented desktop coverage. One clean macOS run reproduced 15 of 19 KOVAN checks. No head-to-head benchmark was run.':
-    scope==='full'?'15 December · All 20 checks include mobile. KOVAN has no first-party mobile client.':
+    scope==='full'?'17 December · All 20 checks include mobile. KOVAN has no first-party mobile client.':
     '14 December · Original scores and versions, including mobile interaction.';
-  cards.forEach((c,i)=>{c.heading.textContent=names[i];c.title.textContent=names[i]});
+  document.querySelector('#ruflo').hidden=key==='archive';
+  cards.forEach((c,i)=>{
+    c.card.hidden=c.heading.hidden=i>=names.length;
+    c.heading.textContent=c.title.textContent=names[i]||'';
+  });
   rows.forEach(r=>{
     r.row.hidden=key==='desktop' && r.group===9 && r.code==='B';
     r.cells.forEach((cell,n)=>{
+      cell.hidden=n>=names.length;
+      if(cell.hidden)return;
       const yes=evidence[n][r.group].includes(r.code);
       cell.dataset.product=names[n];
-      const note=key!=='archive' && conditions[r.group+r.code]?.[n];
+      const note=key!=='archive' && (names[n]==='Ruflo' ? rufloNotes[r.group+r.code] : conditions[r.group+r.code]?.[n]);
       if(note)cell.dataset.note=note;
       else cell.removeAttribute('data-note');
       cell.textContent=yes?'Yes':'—';

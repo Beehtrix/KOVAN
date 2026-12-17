@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-15",
+  "date": "2026-12-17",
   "method": "10 categories x 2 checks; AB=2, A or B=1, —=0; see docs/comparison.md#method",
   "kovan_version": "0.9.0-alpha.2",
   "max": 20,
@@ -9,7 +9,8 @@
     "Herdr",
     "Orca",
     "cmux",
-    "T3 Code"
+    "T3 Code",
+    "Ruflo"
   ],
   "categories": [
     "Terminal",
@@ -95,6 +96,18 @@
       "Remote": "AB",
       "Continuity": "AB",
       "Interfaces": "AB"
+    },
+    "Ruflo": {
+      "Terminal": "AB",
+      "Activity": "AB",
+      "Attention": "AB",
+      "Organization": "AB",
+      "Handoff": "AB",
+      "Review": "AB",
+      "Automation": "AB",
+      "Remote": "A",
+      "Continuity": "AB",
+      "Interfaces": "AB"
     }
   },
   "totals": {
@@ -103,7 +116,8 @@
     "Herdr": 17,
     "Orca": 20,
     "cmux": 19,
-    "T3 Code": 20
+    "T3 Code": 20,
+    "Ruflo": 19
   },
   "desktop_totals_19": {
     "KOVAN 0.9": 19,
@@ -111,7 +125,8 @@
     "Herdr": 16,
     "Orca": 19,
     "cmux": 18,
-    "T3 Code": 19
+    "T3 Code": 19,
+    "Ruflo": 18
   },
   "previous_totals_20261214": {
     "KOVAN 0.9": 18,
@@ -159,7 +174,8 @@
     "Orca": "https://github.com/stablyai/orca/tree/0dd082039d4cfe3f0daa69ac236a1fe890c05e61",
     "cmux": "https://github.com/manaflow-ai/cmux/tree/11a8b26ee1eabcaa9f9c0e628cc40e70cfc9c8ac",
     "T3 Code": "https://github.com/pingdotgg/t3code/tree/b99374db6e923f5a3bc1672561295aa01d4d36e3",
-    "KOVAN 0.9": "docs/comparison.md#kovan-09--19"
+    "KOVAN 0.9": "docs/comparison.md#kovan-09--19",
+    "Ruflo": "https://github.com/ruvnet/ruflo/tree/9c032d260830b225d9c75e995d664b1a8cdfe625"
   },
   "desktop_view": {
     "excludes": "Interfaces B (mobile client)",

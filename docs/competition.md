@@ -1,10 +1,10 @@
 [KOVAN](../README.md) / [All check definitions](comparison.md#method) / [Interactive table](compare.html) / [Backlog](BACKLOG.md)
 
-# Desktop comparison · 15 December 2026
+# Desktop comparison · 17 December 2026
 
 **KOVAN 0.9, Orca and T3 Code tie at 19/19 for documented desktop features.** Each score combines supported first-party clients and opt-in features. Availability depends on the host and setup. A separate [agent launch check](#can-i-start-an-agent-with-a-task) shows a first-run gap in KOVAN. No matched benchmark establishes a speed or reliability lead.
 
-The [14 December record](comparison-archive.md#evidence-matrix) preserves the original 20 checks. The desktop view omits **Interfaces B** for all six tools. Every retained check has weight one. We also refreshed the evidence, so simply subtracting mobile from the older totals gives different results. The scores measure breadth. Two tools with the same score can provide very different experiences.
+The [14 December record](comparison-archive.md#evidence-matrix) preserves the original 20 checks. The desktop view omits **Interfaces B** for all seven tools. Every retained check has weight one. We also refreshed the evidence, so simply subtracting mobile from the older totals gives different results. The scores measure breadth. Two tools with the same score can provide very different experiences.
 
 ## Evidence matrix
 
@@ -12,19 +12,19 @@ The [14 December record](comparison-archive.md#evidence-matrix) preserves the or
 
 **A** and **B** refer to the two [checks in each category](comparison.md#method). A dash means the selected sources did not establish the feature. The last row before the total has a single possible point.
 
-| Category | KOVAN 0.9 | tmux | Herdr | Orca | cmux | T3 Code |
-| --- | --- | --- | --- | --- | --- | --- |
-| Terminal | AB | AB | AB | AB | AB | AB |
-| Activity | AB | — | AB | AB | AB | AB |
-| Attention | AB | AB | AB | AB | AB | AB |
-| Organization | AB | AB | AB | AB | AB | AB |
-| Handoff | AB | — | AB | AB | AB | AB |
-| Review | AB | — | — | AB | A | AB |
-| Automation | AB | A | AB | AB | AB | AB |
-| Remote | AB | A | AB | AB | AB | AB |
-| Continuity | AB | A | AB | AB | AB | AB |
-| Interfaces | A | — | — | A | A | A |
-| **Desktop / 19** | **19** | **9** | **16** | **19** | **18** | **19** |
+| Category | KOVAN 0.9 | tmux | Herdr | Orca | cmux | T3 Code | Ruflo |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Terminal | AB | AB | AB | AB | AB | AB | AB |
+| Activity | AB | — | AB | AB | AB | AB | AB |
+| Attention | AB | AB | AB | AB | AB | AB | AB |
+| Organization | AB | AB | AB | AB | AB | AB | AB |
+| Handoff | AB | — | AB | AB | AB | AB | AB |
+| Review | AB | — | — | AB | A | AB | AB |
+| Automation | AB | A | AB | AB | AB | AB | AB |
+| Remote | AB | A | AB | AB | AB | AB | A |
+| Continuity | AB | A | AB | AB | AB | AB | AB |
+| Interfaces | A | — | — | A | A | A | A |
+| **Desktop / 19** | **19** | **9** | **16** | **19** | **18** | **19** | **18** |
 
 | Check | Conditions that affect the score |
 | --- | --- |
@@ -48,12 +48,13 @@ The [14 December record](comparison-archive.md#evidence-matrix) preserves the or
 | [Orca](https://github.com/stablyai/orca/blob/65664f0d64343b62d5a10459852587c4e475f772/docs/site/content/docs/cli/orchestration.mdx#L45-L58) | Task-based worker launch | `worker-start` uses an existing task and a selected worktree. Depending on settings, the worker can open in chat or a terminal. |
 | [cmux](https://github.com/manaflow-ai/cmux/blob/23532758bf7777befe8d3127da5b254c80479b7f/cmux-tui/spec/cli.md#L599-L620) | Single command in the TUI | `agent start` accepts a split, working directory, agent launcher and [initial prompt arguments](https://github.com/manaflow-ai/cmux/blob/23532758bf7777befe8d3127da5b254c80479b7f/cmux-tui/spec/cli.md#L656-L661). |
 | [T3 Code](https://github.com/pingdotgg/t3code/blob/59557c97061664f82027bd8da72804a0af42aacd/apps/server/src/cli/thread.ts#L1039-L1077) | Single command into a thread | `thread start` accepts a project path, message and provider options. This establishes thread launch. A new terminal pane remains unconfirmed. |
+| [Ruflo](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/phone-host/README.md#L84-L94) | Optional phone quick command | Full pairing and an installed agent are required to start a tab with an initial prompt. |
 
 ## Where Ruflo fits
 
 [Ruflo’s setup and first task](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/README.md#run-your-first-task) add agents, hooks, memory and an MCP server to a project. Its [Mission Control](https://github.com/ruvnet/ruflo/blob/9c032d260830b225d9c75e995d664b1a8cdfe625/README.md#mission-control) documents run inspection, replay and usage tracking. Start there if you want to configure a project-level agent workflow.
 
-KOVAN starts with terminal sessions. Use `kovan desk` to observe a running tmux server without adding a client, or [launch a prepared task](workspace-recovery.md) in a fresh session. The two tools can address different parts of the same workflow. We have not tested them together. Ruflo was reviewed after the six-tool snapshot, so it has no score in that table.
+KOVAN starts with terminal sessions. Use `kovan desk` to observe a running tmux server without adding a client, or [launch a prepared task](workspace-recovery.md) in a fresh session. The two tools can address different parts of the same workflow. We have not tested them together. Ruflo scores **18/19 on desktop and 19/20 overall**. [Read all 20 decisions](comparison.md#ruflo--19). Its phone connector earns the mobile point. KOVAN earns the multi-machine point with a unified session list. A federation peer list alone does not establish that feature.
 
 ## Two-computer trial
 

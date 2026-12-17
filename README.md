@@ -140,7 +140,7 @@ A checkpoint restores the saved layout, folders, labels and manual lanes into ne
 
 ## Compare workspaces
 
-The **15 December 2026** snapshot covers 19 desktop capabilities. It counts documented features across first-party clients, including optional integrations. A tied score does not establish equal speed, reliability or usability.
+The **17 December 2026** snapshot covers 19 desktop capabilities. It counts documented features across first-party clients, including optional integrations. A tied score does not establish equal speed, reliability or usability.
 
 | Desktop workspace | Checks met | What to try |
 | --- | ---: | --- |
@@ -148,8 +148,11 @@ The **15 December 2026** snapshot covers 19 desktop capabilities. It counts docu
 | Orca | 19 / 19 | Coordinate workers and review changes across remote workspaces. |
 | T3 Code | 19 / 19 | Delegate within threads and wait for child work to settle. |
 | cmux | 18 / 19 | Navigate unread notifications and linked agents. |
+| Ruflo | 18 / 19 | Inspect a run in Mission Control or hand a task to another agent. [Check the prerequisites](docs/comparison.md#ruflo--19). |
 | Herdr | 16 / 19 | Manage persistent terminals across saved hosts. |
 | tmux | 9 / 19 | Split terminals, monitor activity and reconnect. |
+
+**KOVAN and Ruflo both score 19/20 with mobile included.** KOVAN manages terminal sessions across multiple machines in one list. Ruflo offers a paired phone client. We could verify Ruflo’s federation peer controls, but could not confirm a combined multi-host terminal manager. [See the 20 checks](docs/comparison.md#ruflo--19).
 
 [Current evidence and measurements](docs/competition.md) · [Choose your own checks](docs/compare.html) · [Network test](docs/network-test.md)
 
@@ -160,11 +163,11 @@ The browser requires Linux and WebKitGTK. Pull request inspection requires an au
 <details>
 <summary>Open the illustrated comparison and the full scorecard</summary>
 
-![Desktop comparison showing the six first-party workspaces and interactive check filters](docs/desktop-comparison.png)
+![Desktop comparison showing the seven workspaces and interactive check filters](docs/desktop-comparison.png)
 
-On the 20-check scale, which adds a mobile client, the same evidence gives KOVAN 19, tmux 9, Herdr 17, Orca 20, cmux 19 and T3 Code 20 ([20-check comparison](docs/comparison.md)).
+On the 20-check scale, which adds a mobile client, the same evidence gives KOVAN 19, tmux 9, Herdr 17, Orca 20, cmux 19, T3 Code 20 and Ruflo 19 ([20-check comparison](docs/comparison.md)).
 
-![Scorecard of the ten categories for KOVAN 0.9, tmux, Herdr, Orca, cmux and T3 Code, with totals of 20 and desktop totals of 19: KOVAN 19 and 19, tmux 9 and 9, Herdr 17 and 16, Orca 20 and 19, cmux 19 and 18, T3 Code 20 and 19.](docs/img/comparison-scorecard.png)
+![Scorecard of the ten categories for KOVAN 0.9, tmux, Herdr, Orca, cmux, T3 Code and Ruflo. Full and desktop scores in order: KOVAN 19 and 19, tmux 9 and 9, Herdr 17 and 16, Orca 20 and 19, cmux 19 and 18, T3 Code 20 and 19, Ruflo 19 and 18.](docs/img/comparison-scorecard.png)
 
 </details>
 

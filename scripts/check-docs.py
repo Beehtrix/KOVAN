@@ -85,15 +85,21 @@ def check_comparison():
             require(detail[row][n] == code.replace("-", "—"), f"Evidence mismatch: {n}/{row}")
             require(readme[row][n] == (str(points) if points else "—"), f"Score mismatch: {n}/{row}")
         require(detail[-1][n] == readme[-1][n] == str(total), f"Total mismatch: {names[n-1]}")
-    print("PASS 120 evidence cells and six totals across all three views")
+    print("PASS 120 archived checks and six totals across all three views")
 
     record = json.loads(text(DOCS / "comparison-data.json"))
     full = re.search(r'<script id="full" type="application/json">(.*?)</script>', source, re.S)
     require(full, "Missing 20-check current view")
     live = json.loads(full.group(1))
-    require(record["tools"] == live["names"] and len(live["names"]) == 6, "Product mismatch")
+    products = live["names"]
+    require(record["tools"] == products == ["KOVAN 0.9", *names[1:], "Ruflo"],
+            "Current comparison must include Ruflo and preserve the original products")
+    for key in ("matrix", "sources", "totals", "desktop_totals_19"):
+        require(set(record[key]) == set(products), f"Unexpected product set in {key}")
+    require(re.fullmatch(r"https://github.com/ruvnet/ruflo/tree/[a-f0-9]{40}",
+                         record["sources"]["Ruflo"]), "Pin Ruflo to a source revision")
     require(record["categories"] == [c[0] for c in checks], "Different check order")
-    require(len(live["evidence"]) == 6, "Missing current evidence column")
+    require(len(live["evidence"]) == len(products), "Missing current evidence column")
     full_table = matrix(DOCS / "comparison.md", "Category", live["names"])
     for n, name in enumerate(live["names"]):
         col = live["evidence"][n]
@@ -107,13 +113,12 @@ def check_comparison():
         total = sum(len(code.strip("-")) for code in col)
         require(total == record["totals"][name] == int(full_table[-1][n+1]),
                 f"Full coverage total mismatch for {name}")
-    print("PASS 120 current checks across Markdown, JSON and offline explorer")
+    print(f"PASS {len(products)*20} current checks across Markdown, JSON and offline explorer")
 
     current = re.search(r'<script id="desktop" type="application/json">(.*?)</script>', source, re.S)
     require(current, "Missing desktop evidence")
     desktop = json.loads(current.group(1))
-    products = desktop["names"]
-    require(len(products) == 6 and products[1:] == names[1:], "Desktop product mismatch")
+    require(desktop["names"] == products, "Desktop product mismatch")
     require(len(desktop["evidence"]) == len(products), "Missing desktop column")
     table = matrix(DOCS / "competition.md", "Category", products)
     summary = text(ROOT / "README.md").split("| Desktop workspace |", 1)[1].split("\n\n", 1)[0]
@@ -122,6 +127,7 @@ def check_comparison():
         product, score, _ = [s.strip(" *") for s in line.split("|")[1:-1]]
         require(product not in scores, f"Repeated score for {product}")
         scores[product] = score
+    require(set(scores) == set(products), "Unexpected desktop summary products")
     for n, col in enumerate(desktop["evidence"], 1):
         full_col = live["evidence"][n-1]
         require(products == live["names"] and col == full_col[:-1] + ["A" if "A" in full_col[-1] else "-"],
@@ -135,7 +141,7 @@ def check_comparison():
         product = products[n - 1]
         require(record["desktop_totals_19"][product] == total and table[-1][n] == str(total) and scores[product] == f"{total} / 19",
                 f"Desktop total mismatch for {product}")
-    print("PASS 114 desktop checks and six totals across all three views")
+    print(f"PASS {len(products)*19} desktop checks and {len(products)} totals across all three views")
 
 
 def check_tour():
@@ -171,7 +177,7 @@ def check_tour():
     for name, total in record["desktop_totals_19"].items():
         require(f"<div>{name}</div><span><i></i></span><b>{total} / 19</b>" in page,
                 f"Tour score mismatch for {name}")
-    print("PASS video and image signatures, 16 captions and six tour scores")
+    print(f"PASS video and image signatures, 16 captions and {len(record['tools'])} tour scores")
 
 
 if __name__ == "__main__":

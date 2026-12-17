@@ -194,10 +194,10 @@ def scorecard():
     cats = data.get("categories") or list(next(iter(matrix.values())).keys())
     pts = {"AB": 2, "A": 1, "B": 1}
     fig, ax = canvas("How KOVAN compares",
-                     f"Two checks per category, equal weight. Desktop view omits the mobile check. Evidence: comparison.md, competition.md. Snapshot {data.get('date', '')}.",
+                     f"Two checks per category. Desktop excludes mobile interaction. Documented features as of {data.get('date', '')}.",
                      w=13, h=7.6)
     n, m = len(cats), len(tools)
-    x0, y0, cw, ch = 0.2, 0.76, 0.12, 0.058
+    x0, y0, cw, ch = 0.19, 0.76, 0.77 / m, 0.058
     for j, t in enumerate(tools):
         ax.text(x0 + j * cw + cw / 2, y0 + 0.035, t, ha="center", fontsize=11.5, fontweight="bold",
                 color=HONEY if t.lower().startswith("kovan") else INK)
