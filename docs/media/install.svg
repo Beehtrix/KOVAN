@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="68" viewBox="0 0 300 68" role="img" aria-label="Install KOVAN">
+  <rect x="1" y="1" width="298" height="66" rx="14" fill="#ffca53" stroke="#fbbc37" stroke-width="2"/>
+  <path d="M1 29h28v6H1zM15 1v19M6 12l9 9 9-9" transform="translate(23 20) scale(.82)" fill="none" stroke="#161a20" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="65" y="42" font-family="Arial,Helvetica,sans-serif" font-weight="bold" font-size="22" fill="#161a20">Install KOVAN</text>
+  <path d="M257 34h18m-8-8 8 8-8 8" fill="none" stroke="#161a20" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

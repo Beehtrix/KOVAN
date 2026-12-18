@@ -33,4 +33,4 @@ The desktop candidate combines [coordinated work](flow.md) with the [machine des
 
 ## Comparison policy · Puanlama
 
-Preserve the [historical matrix](comparison.md). The [desktop comparison](competition.md) uses the same checks without mobile interaction for all products. Re-score only on reproducible evidence. Measure time, missed notifications, incorrect focus and recovery separately before claiming an advantage.
+Preserve the [historical matrix](comparison-archive.md). The [desktop comparison](competition.md) uses the same checks without mobile interaction for all products. Re-score only on reproducible evidence. Measure time, missed notifications, incorrect focus and recovery separately before claiming an advantage.

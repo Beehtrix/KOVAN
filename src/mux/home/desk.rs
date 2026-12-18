@@ -112,7 +112,8 @@ pub(super) fn launch(
             socket: vec!["-S".into(), source],
             anchor: None,
         };
-        return rail::monitor(move || snapshot(&standalone, &config, "", ""));
+        let (sid, id) = (sid.to_owned(), id.to_owned());
+        return rail::monitor(move || snapshot(&standalone, &config, &sid, &id));
     }
     let exe = env::current_exe()?;
     let bin = exe
@@ -302,8 +303,23 @@ pub(crate) fn monitor(mux: Mux, file: &str) -> io::Result<()> {
 }
 
 fn snapshot(source: &Mux, groups: &Groups, sid: &str, pane: &str) -> io::Result<Vec<Item>> {
+    Ok(items(groups.arrange(read(&source.socket)?), sid, pane))
+}
+
+pub(super) fn items(spaces: super::Snapshot, sid: &str, pane: &str) -> Vec<Item> {
     let mut out = Vec::new();
-    for s in groups.arrange(read(&source.socket)?) {
+    for s in spaces {
+        if s.unavailable {
+            out.push(Item {
+                jobs: None,
+                label: "Unavailable".into(),
+                active: false,
+                state: "error".into(),
+                key: String::new(),
+                group: s.name.clone(),
+            });
+            continue;
+        }
         for p in s.panes {
             let label = pretty(&p);
             let active = s.sid == sid && p.id == pane;
@@ -333,7 +349,7 @@ fn snapshot(source: &Mux, groups: &Groups, sid: &str, pane: &str) -> io::Result<
             out.push(item);
         }
     }
-    Ok(out)
+    out
 }
 pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
     let anchor = mux

@@ -206,9 +206,15 @@ pub(super) fn evaluate(id: &str, input: DetectionInput<'_>) -> (&'static str, &'
                     elapsed
                         .split_once(')')
                         .is_some_and(|(time, _)| time.ends_with('s'))
-                        && [" finished", " completed", " succeeded", " failed"]
-                            .iter()
-                            .any(|suffix| label.ends_with(suffix))
+                        && [
+                            " finished",
+                            " completed",
+                            " succeeded",
+                            " failed",
+                            " passed",
+                        ]
+                        .iter()
+                        .any(|suffix| label.ends_with(suffix))
                 })
         {
             return ("unknown", "ambiguous_elapsed_summary");
@@ -737,7 +743,7 @@ fn codex_block_marker_line(line: &str) -> bool {
     line.starts_with('•') || line.starts_with('■') || line.starts_with('✗') || line.starts_with('✓')
 }
 
-fn prompt_box_body(content: &str) -> Option<&str> {
+pub(super) fn prompt_box_body(content: &str) -> Option<&str> {
     let lines: Vec<&str> = content.lines().collect();
     let top = prompt_box_top_border_index(&lines)?;
     let start = line_start_offset(content, &lines, top + 1);

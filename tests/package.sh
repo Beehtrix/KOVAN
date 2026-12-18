@@ -31,6 +31,8 @@ prefix="$testroot/with spaces"
 "$bundle/Install.command" "$prefix"
 "$bundle/Install.command" "$prefix" >/dev/null
 check_pair "$prefix"
+"$bundle/Install.command" >/dev/null
+check_pair "$HOME/.local"
 grep -q '=== crossterm ' "$prefix/share/doc/kovan/$version/licenses/Cargo-notices.txt"
 printf 'changed' >> "$bundle/release/kovan"
 if "$bundle/Install.command" "$testroot/bad" > "$testroot/log" 2>&1; then exit 1; fi

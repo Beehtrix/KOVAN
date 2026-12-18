@@ -131,27 +131,33 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
     } else {
         screen
     };
-    // A visible scroll indicator means the rendered composer may be historical.
-    if id == "codex"
-        && screen
+    // Scroll banners can wrap at word boundaries in narrow panes.
+    if id == "codex" && (screen.contains("bottom") || screen.contains("Earlier")) {
+        let lines: Vec<_> = screen
             .lines()
             .rev()
-            .map(str::trim)
+            .map(|s| s.trim().trim_end_matches('│').trim_end())
             .filter(|line| !line.is_empty())
             .take(12)
-            .any(|line| {
-                matches!(
-                    line.trim_end_matches('│').trim_end(),
-                    "New activity · ↓ Back to bottom · esc"
-                        | "↓ Back to bottom · esc"
-                        | "↓ Back to bottom"
-                        | "Back to bottom"
-                        | "Earlier messages available"
-                        | "Earlier messages available · ↓ Back to bottom · esc"
-                )
-            })
-    {
-        return ("blocked".into(), "codex_scrolled".into());
+            .collect();
+        let banner = |line: &str| {
+            matches!(
+                line,
+                "New activity · ↓ Back to bottom · esc"
+                    | "↓ Back to bottom · esc"
+                    | "↓ Back to bottom"
+                    | "Back to bottom"
+                    | "Earlier messages available"
+                    | "Earlier messages available · ↓ Back to bottom · esc"
+            )
+        };
+        if lines.iter().any(|s| banner(s))
+            || lines
+                .windows(2)
+                .any(|s| banner(&format!("{} {}", s[1], s[0])))
+        {
+            return ("blocked".into(), "codex_scrolled".into());
+        }
     }
     let (state, rule) = manifest::evaluate(
         id,
@@ -161,52 +167,6 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
             osc_progress: "",
         },
     );
-    if id == "codex" && !matches!(state, "working" | "blocked") && rule != "transcript_viewer" {
-        let recent: Vec<_> = screen
-            .lines()
-            .rev()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .take(9)
-            .collect();
-        if let Some(prompt) = recent.iter().position(|line| line.starts_with('›')) {
-            let active_hint = recent[..prompt].iter().any(|s| {
-                s.ends_with("· esc to interrupt")
-                    || s.strip_prefix("← for agents · esc to interrupt")
-                        .is_some_and(|rest| rest.trim_start().starts_with('⚠'))
-            });
-            let timer = recent[prompt + 1..]
-                .iter()
-                .find(|s| !s.starts_with("────") || !s.chars().all(|c| c == '─'))
-                .is_some_and(|s| s.starts_with("• Working (") && s.ends_with("esc to interrupt)"));
-            if active_hint || timer {
-                return ("working".into(), "codex_active_footer".into());
-            }
-        }
-    }
-    // Only consider a running goal at the live footer. Visible approval
-    // prompts and the scroll marker above keep precedence.
-    if id == "codex"
-        && state != "blocked"
-        && screen
-            .lines()
-            .rev()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .take(3)
-            .any(|row| {
-                static GOAL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-                GOAL.get_or_init(|| {
-                    regex::Regex::new(
-                        r"(?:^|[·•]\s*)Pursuing goal \([0-9]+[hms](?: [0-9]+[ms])*\)(?:$|\s+·)",
-                    )
-                    .unwrap()
-                })
-                .is_match(row)
-            })
-    {
-        return ("working".into(), "codex_pursuing_goal".into());
-    }
     // A title can lag a newly displayed approval dialog or transcript viewer.
     if rule == "osc_title_working" && matches!(id, "claude" | "codex" | "qwen" | "hermes" | "amp") {
         let (screen_state, screen_rule) = manifest::evaluate(
@@ -221,6 +181,89 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
             || (screen_state == "blocked" && (id != "amp" || amp_approval_live(screen)))
         {
             return (screen_state.into(), screen_rule.into());
+        }
+    }
+    if matches!(rule, "osc_title_working" | "osc_title_blocked")
+        && !title.is_empty()
+        && id == "codex"
+        && classify(id, screen, "").0 == "idle"
+    {
+        return ("unknown".into(), "title_screen_conflict".into());
+    }
+    if state == "idle"
+        && rule == "live_prompt_box"
+        && id == "claude"
+        && manifest::prompt_box_body(screen).is_none_or(|s| s.trim() != "❯")
+    {
+        return ("unknown".into(), "composer_has_text".into());
+    }
+    if state == "idle" && rule == "composer_idle" && id == "qwen" {
+        let prompt = screen
+            .lines()
+            .rev()
+            .take(30)
+            .find_map(|s| s.trim_start().strip_prefix('>'));
+        if !prompt.is_some_and(|p| {
+            matches!(
+                p.trim().to_ascii_lowercase().trim_end_matches('.'),
+                "type your message"
+                    | "type your message or @path/to/file"
+                    | "your message or @path/to/file"
+                    | "@path/to/file"
+            )
+        }) {
+            return ("unknown".into(), "composer_has_text".into());
+        }
+    }
+    if id == "codex" && !matches!(state, "working" | "blocked") && rule != "transcript_viewer" {
+        let recent: Vec<_> = screen
+            .lines()
+            .rev()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .take(9)
+            .collect();
+        // Inspect the live footer and at most its adjacent status above the composer.
+        let prompt_pos = recent.iter().position(|line| line.starts_with('›'));
+        let limit = prompt_pos.map_or(3, |pos| pos + 2).min(recent.len());
+        if screen.contains("Pursuing goal") {
+            static GOAL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+            let goal = GOAL.get_or_init(|| {
+                regex::Regex::new(
+                    r"(?:^|[·•]\s*)Pursuing goal \([0-9]+[hms](?: [0-9]+[ms])*\)(?:$|\s+·)",
+                )
+                .unwrap()
+            });
+            let footer = &recent[..limit];
+            let wrapped = recent.windows(2).take(limit).any(|pair| {
+                pair[1].ends_with("Pursuing goal")
+                    && goal.is_match(&format!("{} {}", pair[1], pair[0]))
+            });
+            if wrapped
+                || footer
+                    .iter()
+                    .any(|line| !line.starts_with('›') && goal.is_match(line))
+            {
+                return ("working".into(), "codex_pursuing_goal".into());
+            }
+        }
+        if let Some(prompt) = prompt_pos {
+            let active_hint = recent[..prompt].iter().any(|s| {
+                s.ends_with("· esc to interrupt")
+                    || s.strip_prefix("← for agents · esc to interrupt")
+                        .is_some_and(|rest| rest.trim_start().starts_with('⚠'))
+            });
+            let timer = recent[prompt + 1..]
+                .iter()
+                .find(|s| {
+                    !s.starts_with('↳') && !(s.starts_with("────") && s.chars().all(|c| c == '─'))
+                })
+                .is_some_and(|s| {
+                    s.starts_with("• ") && s.contains(" (") && s.contains("esc to interrupt)")
+                });
+            if active_hint || timer {
+                return ("working".into(), "codex_active_footer".into());
+            }
         }
     }
     if id == "codex" {
@@ -447,6 +490,75 @@ mod tests {
             "unknown"
         );
     }
+    #[test]
+    fn codex_live_approval_precedes_a_busy_title_and_goal() {
+        assert_eq!(
+            classify(
+                "codex",
+                "Allow command?\n? for shortcuts · Pursuing goal (47s)",
+                "⠋ kovan"
+            )
+            .0,
+            "blocked"
+        );
+        let ready = "› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts";
+        for title in ["Action Required", "⠋ kovan"] {
+            assert_eq!(classify("codex", ready, title).1, "title_screen_conflict");
+        }
+        for header in [
+            "• Running tests (12s • esc to interrupt)",
+            "• Working (9s • esc to interrupt)\n↳ follow-up message",
+        ] {
+            assert_eq!(
+                classify("codex", &format!("{header}\n{ready}"), "").0,
+                "working"
+            );
+        }
+    }
+
+    #[test]
+    fn wrapped_codex_footer_does_not_hide_goal_or_scroll() {
+        let footer =
+            "› Ask Codex to do anything\n──────────────\nGPT-6 · studio\n· medium\n? for shortcuts";
+        for progress in ["Pursuing goal (47s)", "Pursuing goal\n(2m 1s)"] {
+            assert_eq!(
+                classify("codex", &format!("Goal achieved\n{progress}\n{footer}"), "").0,
+                "working"
+            );
+        }
+        for scroll in ["Earlier messages\navailable", "↓ Back to\nbottom · esc"] {
+            assert_eq!(
+                classify("codex", &format!("{scroll}\n{footer}"), "").0,
+                "blocked"
+            );
+        }
+        assert_eq!(
+            classify(
+                "codex",
+                &format!("Pursuing goal (4s)\n• Completed work\n{footer}"),
+                ""
+            )
+            .0,
+            "idle"
+        );
+    }
+
+    #[test]
+    fn draft_composers_never_count_as_ready() {
+        for (kind, screen) in [
+            ("claude", "────────\n❯ review file\n────────"),
+            ("claude", "────────\n❯\nwrapped draft\n────────"),
+            ("qwen", "> please fix @path/to/file"),
+            ("qwen", "> Type your message\n> my draft"),
+        ] {
+            assert_ne!(classify(kind, screen, "").0, "idle", "{screen}");
+        }
+        assert_eq!(
+            classify("qwen", "> Type your message or @path/to/file", "").0,
+            "idle"
+        );
+    }
+
     #[test]
     fn side_panel_requires_empty_input_and_a_live_footer() {
         let frame="› Ask Codex to do anything   │\nGPT-6.3-Astra medium · 36% left   │\n← for agents · ^/ for side   │";
